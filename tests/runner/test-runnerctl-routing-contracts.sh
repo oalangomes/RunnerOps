@@ -362,7 +362,51 @@ EOF
   pass "ephemeral create reutiliza resolução canônica sem antecipar registration material"
 }
 
+test_version_compares_installed_wrapper_and_platform_without_loading_config() {
+  local platform="$TMP_ROOT/version-platform"
+  local installed="$TMP_ROOT/installed wrapper"
+  local config="$TMP_ROOT/version-config"
+  local output expected_version revision
+
+  make_fake_platform "$platform"
+  mkdir -p "$config/actions-runners" "$installed"
+  printf '%s\n' "$platform" > "$config/actions-runners/platform-home"
+  printf 'exit 79\n' > "$platform/scripts/runner/runtime-env.sh"
+  sed 's/^RUNNERCTL_VERSION=.*/RUNNERCTL_VERSION="0.0.1"/' "$ROOT/runnerctl" > "$installed/runnerctl"
+  chmod +x "$installed/runnerctl"
+  expected_version="$("$ROOT/runnerctl" --version)"
+  expected_version="${expected_version#runnerctl }"
+
+  assert_eq "runnerctl 0.0.1" "$(ACTIONS_RUNNERS_HOME="$TMP_ROOT/missing" "$installed/runnerctl" --version)" \
+    "version legado deve funcionar sem plataforma"
+  output="$(env -u ACTIONS_RUNNERS_HOME XDG_CONFIG_HOME="$config" "$installed/runnerctl" version --json)"
+  python3 -c 'import json, sys; data = json.loads(sys.argv[1]); assert data == {
+    "schema_version": 1, "wrapper_version": "0.0.1", "platform_version": sys.argv[2],
+    "platform_revision": None, "status": "mismatch", "reason": "VERSIONS_DIFFER"}' "$output" "$expected_version"
+
+  output="$(ACTIONS_RUNNERS_HOME="$ROOT" XDG_CONFIG_HOME="$config" "$ROOT/runnerctl" version --json)"
+  revision="$(git -C "$ROOT" rev-parse HEAD)"
+  python3 -c 'import json, sys; data = json.loads(sys.argv[1]); assert data["status"] == "match"
+assert data["wrapper_version"] == data["platform_version"] == sys.argv[2]
+assert data["platform_revision"] == sys.argv[3]' "$output" "$expected_version" "$revision"
+
+  local rc=0
+  output="$(ACTIONS_RUNNERS_HOME="$TMP_ROOT/missing" XDG_CONFIG_HOME="$config" "$installed/runnerctl" version --json)" || rc=$?
+  assert_eq 3 "$rc" "platform home ausente deve resultar inconclusivo"
+  python3 -c 'import json, sys; data = json.loads(sys.argv[1]); assert data["status"] == "unknown"
+assert data["reason"] == "PLATFORM_UNAVAILABLE" and data["platform_version"] is None' "$output"
+  assert_not_contains "$output" "$TMP_ROOT" "evidência de versão não deve expor caminhos do host"
+
+  printf '#!/usr/bin/env bash\nexit 79\n' > "$platform/runnerctl"
+  rc=0
+  output="$(ACTIONS_RUNNERS_HOME="$platform" XDG_CONFIG_HOME="$config" "$installed/runnerctl" version --json)" || rc=$?
+  assert_eq 3 "$rc" "versão indisponível deve resultar inconclusivo sem executar o wrapper selecionado"
+  assert_contains "$output" '"reason":"PLATFORM_VERSION_UNAVAILABLE"' "razão de versão ausente"
+  pass "version --json distingue wrapper, plataforma, divergência e evidência indisponível sem carregar config"
+}
+
 main() {
+  test_version_compares_installed_wrapper_and_platform_without_loading_config
   test_exact_runner_and_group_routing
   test_logs_follow_requires_exact_runner
   test_boot_policy_routing

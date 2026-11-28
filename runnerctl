@@ -24,6 +24,7 @@ runnerctl — local GitHub Actions runner control plane
 
 Uso:
   runnerctl --version
+  runnerctl version --json
   runnerctl help [command]
 
 Bootstrap:
@@ -373,8 +374,12 @@ EOF
       cat <<'EOF'
 Uso:
   runnerctl --version
+  runnerctl version --json
 
 Mostra a versão da CLI pública instalada.
+Com --json, compara a versão do wrapper com a da plataforma selecionada.
+Retorna 0 se as versões são conhecidas (inclusive divergentes) ou 3 se
+a plataforma ou sua versão não puder ser identificada.
 EOF
       ;;
     ci)
@@ -420,6 +425,52 @@ resolve_platform_home() {
 
   printf '%s\n' "$candidate"
 }
+
+version_json() {
+  local platform platform_version revision prefix
+  local status=unknown reason=PLATFORM_UNAVAILABLE platform_json=null revision_json=null
+  local version_pattern='^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.+-]+)?$'
+
+  if platform="$(resolve_platform_home 2>/dev/null)"; then
+    reason=PLATFORM_VERSION_UNAVAILABLE
+    # Read the release declaration without running the selected platform script.
+    platform_version="$(sed -nE 's/^RUNNERCTL_VERSION="([^"]+)"$/\1/p' "$platform/runnerctl" 2>/dev/null || true)"
+    if [[ "$platform_version" =~ $version_pattern ]]; then
+      platform_json="\"$platform_version\""
+      if [[ "$RUNNERCTL_VERSION" == "$platform_version" ]]; then
+        status=match reason=VERSIONS_MATCH
+      else
+        status=mismatch reason=VERSIONS_DIFFER
+      fi
+    fi
+    if prefix="$(git -C "$platform" rev-parse --show-prefix 2>/dev/null)" && [[ -z "$prefix" ]]; then
+      revision="$(git -C "$platform" rev-parse --verify HEAD 2>/dev/null || true)"
+      if [[ "$revision" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+        revision_json="\"$revision\""
+      fi
+    fi
+  fi
+  printf '{"schema_version":1,"wrapper_version":"%s","platform_version":%s,"platform_revision":%s,"status":"%s","reason":"%s"}\n' \
+    "$RUNNERCTL_VERSION" "$platform_json" "$revision_json" "$status" "$reason"
+  [[ "$status" != unknown ]] || return 3
+}
+
+# The version probe must run before sourcing the selected platform's environment.
+if [[ "${1:-}" == version ]]; then
+  if [[ $# == 2 && "$2" == --json ]]; then
+    version_json
+    exit $?
+  fi
+  if [[ $# == 1 ]]; then
+    printf 'runnerctl %s\n' "$RUNNERCTL_VERSION"
+    exit 0
+  fi
+  if [[ $# == 2 && ( "$2" == --help || "$2" == -h ) ]]; then
+    command_help version
+    exit 0
+  fi
+  die "consulte runnerctl help version"
+fi
 
 PLATFORM_HOME="$(resolve_platform_home)"
 RUNNEROPS_SRC_ROOT="$PLATFORM_HOME/src"
@@ -539,7 +590,7 @@ completion_words() {
     start stop restart plan migrate on-demand autostart \
     repo overview ensure add remove ephemeral capacity report review autoscale \
     package ci skills platform-home platform-authorize platform-doctor \
-    completion --version
+    completion version --version
 }
 
 generate_completion() {

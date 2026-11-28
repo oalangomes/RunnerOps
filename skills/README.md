@@ -22,6 +22,11 @@ ls ~/.agents/skills | grep '^runnerops-'
 | `runnerops-manage-runners` | Operar capacidade com escopo seguro: inventário, lifecycle exato, autoscale governado, cadastro/recovery, ephemeral one-job explícito, remoção e feedback de CI. |
 | `runnerops-ci-performance` | Analisar DAG, critical path, repetição, cache, artifacts, triggers, fila e capacidade/autoscale usando evidência STATIC / OBSERVED / ESTIMATED; read-only por padrão. |
 
+A [matriz de capacidades](../docs/capabilities.md) reúne autoridade, maturidade,
+interface pública, rubrica de qualificação e critérios para avaliar a rota de
+cada job. As skills usam `runnerctl version --json` quando disponível para
+identificar divergência entre o wrapper instalado e a plataforma selecionada.
+
 ## Semântica operacional da skill de gestão
 
 As skills seguem uma política **capacity-first**: primeiro observam `overview`, `capacity` e o estado do autoscale; depois deixam o planner/controller governado agir ou operam um runner exato quando isso é realmente necessário.

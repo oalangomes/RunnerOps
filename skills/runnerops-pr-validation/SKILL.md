@@ -19,15 +19,11 @@ command -v runnerctl
 
 Do not locate the actions-runners checkout yourself or discover and call RunnerOps internal scripts under `scripts/` directly. Use `runnerctl` as the public interface; do not call `svc.sh` or `systemctl` directly.
 
+Check `runnerctl version --json` before using version-dependent commands. Older wrappers may only support `runnerctl --version`. Resolve version drift or mark installed support UNKNOWN before relying on a capability.
+
 ## Determine whether a local runner is needed
 
-Inspect workflow routing:
-
-```bash
-grep -R -n -E 'self-hosted|local-runner' .github/workflows 2>/dev/null || true
-```
-
-If no workflow references local/self-hosted routing, runner startup is not required.
+Inspect the jobs triggered by the intended PR event and their actual routing. Preserve UNKNOWN for unresolved expressions, reusable job routing, visibility or eligibility. Apply the job assessment in the [RunnerOps capability matrix](https://github.com/oalangomes/RunnerOps/blob/master/docs/capabilities.md). A public repository can still require a specialized self-hosted runner. Skip RunnerOps capacity work when all eligible jobs are confirmed hosted. Route cost-sensitive analysis to `runnerops-ci-performance`.
 
 ## Capacity-first pre-PR gate
 
@@ -54,6 +50,8 @@ runnerctl start all
 `runnerctl ensure .` is allowed only when the user explicitly asks to activate repository-wide capacity.
 
 ## Failure diagnosis
+
+For a cross-domain incident, begin with `runnerctl report . --since 24h --json` when available. Check the canonical repo, evidence window, collection status, and gaps. Use the capability matrix rubric for qualification claims. Match focused CI evidence to the current PR head and attempt before attributing cause.
 
 Use the public CLI only:
 

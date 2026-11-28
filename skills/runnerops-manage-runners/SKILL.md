@@ -11,6 +11,10 @@ Do not discover or call RunnerOps internal scripts under `scripts/` directly. Us
 
 Read-only GitHub CLI/API calls are allowed only when remote runner registration/status must be verified and RunnerOps reports the remote state as inconclusive. Never use them to bypass `runnerctl add` or manually obtain a registration token.
 
+## Check the installed version
+
+Run `runnerctl version --json` in the same shell that will perform the operation. With an older CLI, use `runnerctl --version` and treat the selected platform version as unknown unless independently verified. A mismatch, missing evidence, or an unavailable command blocks claims about installed capabilities. Report the discrepancy and verify the intended version before a mutation. Use the [RunnerOps capability matrix](https://github.com/oalangomes/RunnerOps/blob/master/docs/capabilities.md) for the contract and qualification criteria. Read an installation mismatch as diagnostic evidence; upgrades require separate intent.
+
 ## Platform check and host bootstrap
 
 A new RunnerOps machine must be bootstrapped explicitly and safely before repository operations.
@@ -227,21 +231,33 @@ Never interpret an inconclusive provisioning phase as either success or absence.
 
 ## Governed autoscale and ephemeral capacity
 
-Use the existing public autoscale boundaries instead of manually waking broad capacity:
+Read the repository scope and current evidence first:
 
 ```bash
 runnerctl autoscale status . --json
 runnerctl autoscale plan . --json
-runnerctl autoscale enable .
+runnerctl autoscale history --since 24h --json
+runnerctl autoscale explain --decision <decision-id> --json
 ```
 
-When the user explicitly asks for an immediate governed autoscale evaluation, use:
+Use recorded observation continuity to establish pressure. GitHub job age is context. Distinguish the scheduler's effective state from a shell plan, which may use different policy input. `WAIT` means keep observing. For `HOLD` or `BLOCKED`, report the reason and the evidence or policy condition. Treat `INCONCLUSIVE` as missing proof. Enable a scheduler only when the user explicitly asks for that change.
+
+When the user explicitly asks for an immediate governed autoscale evaluation and the existing policy authorizes it, use:
 
 ```bash
 RUNNER_AUTOSCALE_ENABLED=true runnerctl autoscale run-once . --json
 ```
 
 The deterministic planner may select `START_LOCAL`, opt-in bounded `PROVISION_LOCAL`, or opt-in bounded `CREATE_EPHEMERAL`. The controller applies at most one new local mutation per iteration and reconciles the exact persisted ephemeral lifecycle on later ticks. Inspect `runnerctl autoscale plan . --json` and `runnerctl autoscale explain --decision <decision-id> --json` when tracing a decision. Do not select an ephemeral runner from queue evidence yourself.
+
+Verify the outcome against the exact target and record the evidence:
+
+- `START_LOCAL`: confirm the expected runner and registration, then check status, health and GitHub visibility when the job needs it.
+- `PROVISION_LOCAL`: confirm the exact registration and healthy `provisioned_idle`. A later eligible decision may make it available.
+- `CREATE_EPHEMERAL`: follow the persisted `action_id`, with workload evidence, terminal state and cleanup checked separately.
+- For incomplete results, preserve the original action and repository, and use the public status or reconcile path with authorization where it mutates. Do not replay registration or select a new target because confirmation is missing.
+
+For a diagnosis spanning CI, capacity, and autoscale, use `runnerctl report . --since 24h --json` when available. Report qualification by requirement, revision, scope, window, and evidence using the capability matrix rubric. Keep aggregate and per-action outcomes distinct.
 
 RunnerOps also exposes an explicit one-job ephemeral lifecycle:
 

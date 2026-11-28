@@ -23,6 +23,8 @@ Never present an estimated speedup as observed fact.
 
 When evidence is weak, say so.
 
+For RunnerOps commands, check `runnerctl version --json` and fall back to `runnerctl --version` on older wrappers. A version mismatch or a missing command leaves installed capability UNKNOWN until verified. For cross-domain diagnosis, use `runnerctl report . --since 24h --json` when available, and use the qualification rubric in the [RunnerOps capability matrix](https://github.com/oalangomes/RunnerOps/blob/master/docs/capabilities.md).
+
 ## Phase 1 — establish scope
 
 Identify the workflows and the user's target:
@@ -44,7 +46,7 @@ find .github/workflows -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \)
 
 Read the relevant workflow files before making recommendations.
 
-Do not edit them during analysis.
+Do not edit them during analysis. Use the matrix's job assessment to resolve repository visibility (PUBLIC, PRIVATE, INTERNAL or UNKNOWN), the runner class, and whether each job needs specialized capacity. Compare compatible routes using evidence for trust, policy, capacity, cost and workload. Use read-only billing endpoints through `gh` only for a decision that depends on cost or account limits. Preserve UNKNOWN/INCONCLUSIVE and the reason when evidence is unavailable. Never make recurring billing queries from hooks or local autoscale.
 
 ## Phase 2 — static workflow model
 

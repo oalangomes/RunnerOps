@@ -48,6 +48,11 @@ job labels. Hosted jobs are not capacity demand for RunnerOps. If no verified
 capacity template exists, report unknown, not BLOCKED: existing persistent
 runners may still satisfy the job.
 
+An inconclusive discovery produces an inconclusive reconciliation with
+`audit_status` and `audit_diagnostics`. An affected job remains UNKNOWN even
+when supplied label evidence matches. Independently observed jobs retain their
+individual status.
+
 The result exposes status, policy_source, policy_fingerprint, per-job
 reason/status and a next action. A matching label set does **not** establish
 online capacity, matching runner groups, scheduler health or execution success.

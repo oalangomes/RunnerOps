@@ -332,6 +332,7 @@ After editing:
 When available, use `runnerctl workflow discover . --json` for the bounded STATIC topology,
 `runnerctl workflow reconcile . --json` for label/policy gaps, and
 `runnerctl workflow intelligence . --since 24h --json` for bounded OBSERVED signals.
-Dynamic runner routes are UNKNOWN. The existing AI reviewer is opt-in and read-only:
+Dynamic and structurally inconclusive runner routes are UNKNOWN. Use `workflow_structure.status`
+for coverage of workflow structure. The existing AI reviewer is opt-in and read-only:
 `runnerctl workflow intelligence --evidence FILE --provider ollama --model MODEL --json`.
 Never treat estimated speedups as measured results or turn a reviewer finding into an autoscale mutation.

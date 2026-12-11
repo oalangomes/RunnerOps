@@ -5,10 +5,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-from runnerops.workflows.intelligence import analyze, read_evidence
+from runnerops.workflows.discovery import discover
+from runnerops.workflows.intelligence import DISCOVERY_GAP, analyze, live, read_evidence
 
 
 class IntelligenceTests(unittest.TestCase):
@@ -42,7 +44,28 @@ class IntelligenceTests(unittest.TestCase):
         self.payload["collection_status"] = "success"
         observed = analyze(self.payload)
         self.assertEqual(observed["status"], "complete")
+        self.assertEqual(observed["workflow_structure"]["status"], "unknown")
         self.assertIn("ci_history_not_persisted", observed["incomplete_evidence"])
+
+    def test_discovery_gap_survives_live_and_offline_operational_evidence(self):
+        root = Path(self.temp.name)
+        directory = root / ".github" / "workflows"
+        directory.mkdir(parents=True)
+        (directory / "ci.yml").write_text(
+            'on: push\njobs:\n  first: {runs-on: ubuntu-latest}\n'
+            '  "second": {uses: example/ci/.github/workflows/run.yml@main}\n',
+            encoding="utf-8",
+        )
+        self.payload["collection_status"] = "success"
+        with patch("runnerops.workflows.intelligence.build_report", return_value=self.payload), \
+                patch("runnerops.workflows.intelligence.discover", side_effect=lambda _: discover(root)):
+            evidence = live(".")
+        self.file.write_text(json.dumps(evidence), encoding="utf-8")
+        result = analyze(read_evidence(self.file))
+        self.assertEqual(result["status"], "inconclusive")
+        self.assertEqual(result["workflow_structure"]["status"], "inconclusive")
+        self.assertIn(DISCOVERY_GAP, result["incomplete_evidence"])
+        self.assertIn(DISCOVERY_GAP, result["signals"][-1]["reasons"])
 
     def test_fail_closed_invalid_kind_and_symlink(self):
         self.payload["kind"] = "different"

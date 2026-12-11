@@ -62,11 +62,14 @@ def reconcile(root, policy_evidence=None, repository=None):
     identity_verified = policy is not None and repository is not None
     jobs = []
     for workflow in audit["workflows"]:
+        unknown_jobs = {d["job"] for d in workflow["diagnostics"] if d["severity"] == "error"}
         for job in workflow["jobs"]:
             entry = {"file": workflow["path"], "job": job["id"],
                      "runner_kind": job["runner_kind"], "required_labels": job["labels"]}
             if job["reusable"]:
                 entry.update(status="unknown", reason="REUSABLE_WORKFLOW")
+            elif None in unknown_jobs or job["id"] in unknown_jobs:
+                entry.update(status="unknown", reason="WORKFLOW_DISCOVERY_INCONCLUSIVE")
             elif job["runner_kind"] == "hosted":
                 entry.update(status="hosted", reason="GITHUB_HOSTED_NOT_MANAGED")
             elif job["runner_kind"] != "self-hosted":
@@ -114,8 +117,11 @@ def reconcile(root, policy_evidence=None, repository=None):
         "identity_verified": identity_verified,
         "policy_fingerprint": policy.get("fingerprint") if policy is not None else None,
         "policy_repository": policy.get("repository") if policy is not None else None,
-        "status": ("blocked" if "blocked" in statuses else
-                   "inconclusive" if "unknown" in statuses or audit["status"] != "complete" else "complete"),
+        "audit_status": audit["status"],
+        "audit_diagnostics": audit["diagnostics"],
+        "status": ("inconclusive" if audit["status"] != "complete" else
+                   "blocked" if "blocked" in statuses else
+                   "inconclusive" if "unknown" in statuses else "complete"),
         "jobs": jobs,
         "next_action": ("Obtain an effective policy through public RunnerOps contracts; "
                         "policy show/plan/apply is tracked in #144. Never edit scheduler units manually."

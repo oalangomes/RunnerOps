@@ -105,8 +105,8 @@ a separate workflow/YAML rewrite engine or capacity policy authority.
 2. **Adoption:** invoke runnerctl workflow adopt . --profile local-first --plan --json
    (or hosted). Read the blocked list and exact changes; propose the patch for review.
    For mixed workflows use --profile hybrid --job FILE.yml:JOB to avoid rerouting other jobs.
-   Apply ONLY after explicit user approval, with --apply --expect-fingerprint SHA --yes.
-   Review git diff and create a PR via normal Git permissions; no auto-merge.
+   Inconclusive discovery blocks adoption plans. `workflow adopt --apply` is suspended
+   until repository identity, route authorization, safety and completeness are qualified.
 3. **Policy Reconciliation:** invoke runnerctl workflow reconcile . --json.
    Without effective policy evidence, UNKNOWN is correct, not success. An operator may
    obtain a read-only plan through runnerctl autoscale plan owner/repo --json,
@@ -114,7 +114,8 @@ a separate workflow/YAML rewrite engine or capacity policy authority.
    --repository owner/repo. Do not claim a policy snapshot belongs to another repository.
    The policy management mutation boundary remains #144; do not edit systemd or env.
 4. **Intelligence:** invoke runnerctl workflow intelligence . --since 24h --json,
-   or offline --evidence FILE. For model analysis, use explicit --provider and --model.
+   or offline --evidence FILE. Preserve `workflow_structure.status` and discovery gaps.
+   For model analysis, use explicit --provider and --model.
    Respect --allow-remote consent; no LLM-authored autoscale commands or claimed fixes.
 
 Use runnerops-workflow-adoption for procedural details and runnerops-ci-performance

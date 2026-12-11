@@ -39,6 +39,14 @@ require_absent_executable_example() {
 [[ -f "$AGENTS" ]] || fail "AGENTS.md ausente"
 [[ -f "$COPILOT" ]] || fail "copilot instructions ausente"
 
+for document in "$OPERATOR" "$ROOT/skills/runnerops-workflow-adoption/SKILL.md" "$ROOT/skills/README.md"; do
+  require_text "$document" '`workflow adopt --apply`' "guidance deve documentar a fronteira de apply"
+  require_absent_executable_example "$document" 'runnerctl workflow adopt .*--apply' "guidance não deve ensinar apply suspenso"
+done
+require_text "$OPERATOR" '`workflow adopt --apply` is suspended' "operator deve respeitar a suspensão de apply"
+require_text "$ROOT/skills/runnerops-workflow-adoption/SKILL.md" 'Inconclusive discovery blocks adoption plans' "skill deve preservar descoberta inconclusiva"
+require_text "$PERF" '`workflow_structure.status`' "performance deve distinguir cobertura estrutural de sinais observados"
+
 require_text "$PRE" "name: runnerops-pr-validation" "skill pre-PR deve usar nome RunnerOps canônico"
 require_text "$MANAGE" "name: runnerops-manage-runners" "skill de gestão deve usar nome RunnerOps canônico"
 require_text "$OPERATOR" "name: runnerops-operator" "agent deve usar nome RunnerOps canônico"

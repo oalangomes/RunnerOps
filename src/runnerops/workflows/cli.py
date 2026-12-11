@@ -26,12 +26,12 @@ def main(argv=None):
     audit.add_argument("path", nargs="?", default=".")
     audit.add_argument("--json", action="store_true")
 
-    adoption = commands.add_parser("adopt", help="preview or explicitly apply supported runner label changes")
+    adoption = commands.add_parser("adopt", help="preview runner label changes (apply suspended)")
     adoption.add_argument("path", nargs="?", default=".")
     adoption.add_argument("--profile", choices=("hosted", "local-first", "hybrid"), required=True)
     operation = adoption.add_mutually_exclusive_group(required=True)
     operation.add_argument("--plan", action="store_true")
-    operation.add_argument("--apply", action="store_true")
+    operation.add_argument("--apply", action="store_true", help="suspended pending route safety qualification")
     adoption.add_argument("--job", action="append", default=[], help="exact FILE.yml:JOB selector (repeatable)")
     adoption.add_argument("--expect-fingerprint")
     adoption.add_argument("--yes", action="store_true")
@@ -95,7 +95,7 @@ def main(argv=None):
                     result["review"] = json.loads(completed.stdout)
                     result["model_used"] = True
         _emit(result, args.json)
-        return 0 if result["status"] in ("complete", "ready", "applied") else 3
+        return 0 if result["status"] in ("complete", "ready") else 3
     except (OSError, UnicodeError, ValueError, RuntimeError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
         _emit({"schema_version": 1, "kind": "WorkflowCommandError", "status": "error",
                "reason": str(exc).splitlines()[0][:160]}, getattr(args, "json", False))

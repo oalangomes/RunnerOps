@@ -132,6 +132,8 @@ require_text "$MATRIX" 'runnerops-workflow-adoption' "matriz deve registrar a qu
 require_text "$MATRIX" 'YAML_PARSER_UNAVAILABLE' "matriz deve preservar evidência de descoberta sem PyYAML"
 require_text "$MATRIX" 'ADOPTION_APPLY_SUSPENDED' "matriz deve refletir a suspensão do apply"
 require_text "$ROOT/skills/README.md" '../docs/capabilities.md' "catálogo deve apontar para a matriz"
+require_text "$ROOT/skills/README.md" 'runnerctl skills plan codex --json' "catálogo deve ensinar o plano público"
+require_text "$OPERATOR" 'UNKNOWN ownership' "operator deve preservar ownership sem prova"
 for skill in "$PRE" "$MANAGE" "$PERF"; do
   require_text "$skill" 'runnerctl report . --since 24h --json' "diagnóstico transversal deve usar evidências limitadas"
 done
@@ -162,7 +164,7 @@ mkdir -p "$skill_home/.codex/agents" "$operator_home/.codex/agents" "$plain_home
 # A copied installer must discover a new canonical skill without a code change.
 fixture_root="$tmp_home/fixture-repo"
 mkdir -p "$fixture_root/scripts/setup" "$fixture_root/skills/runnerops-extra-contract" "$fixture_root/agents/runnerops-operator"
-cp "$ROOT/scripts/setup/install-agent-skills.sh" "$fixture_root/scripts/setup/"
+cp "$ROOT/scripts/setup/"{install-agent-skills.sh,agent-skills-distribution.py} "$fixture_root/scripts/setup/"
 cp "$OPERATOR" "$fixture_root/agents/runnerops-operator/AGENT.md"
 cat > "$fixture_root/skills/runnerops-extra-contract/SKILL.md" <<'EOF'
 ---

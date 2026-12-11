@@ -49,6 +49,42 @@ O autoscale contínuo continua sendo determinístico e governado por RunnerOps; 
 
 A skill `runnerops-workflow-adoption` usa a família pública `runnerctl workflow` para as quatro etapas separadas: discovery/audit, adoption com plano e fingerprint somente leitura, reconciliation com evidências e intelligence com OperationalEvidence/review. `workflow adopt --apply` está suspenso. Descoberta inconclusiva permanece visível nos comandos dependentes. O `runnerops-operator` compõe essa skill globalmente; não existem agentes por workflow ou heurísticas novas de autoscale.
 
+## Reconciliação somente leitura
+
+Use o plano para comparar os artefatos canônicos do checkout selecionado com os
+destinos do instalador.
+
+```bash
+runnerctl skills plan codex --json
+runnerctl skills plan copilot --scope project --project-dir . --skill runnerops-manage-runners --json
+```
+
+O contrato `AgentSkillsDistributionPlan` v1 identifica a versão e revisão da
+plataforma, o escopo, a origem e o destino exatos. O fingerprint SHA-256 de uma
+skill cobre arquivos e caminhos relativos, inclusive arquivos extras no
+destino. Para o Operator, cobre os bytes da projeção do provider. O fingerprint
+do plano vincula a seleção, os hashes e os conflitos observados. Revisão
+`null` significa UNKNOWN.
+
+Um destino livre gera `ADD` como proposta. Uma colisão por nome, um alias
+legado, um symlink ou um destino com ownership sem prova gera `CONFLICT`.
+Conteúdo igual gera `MATCH`, com ownership UNKNOWN até existir registro
+verificável de instalação. Conteúdo editado gera `DRIFT`. Exit 0 indica plano
+sem conflitos. Exit 3 preserva os blockers. O plano é local, determinístico e
+somente leitura, e o código do artefato permanece intacto.
+
+O alvo user Codex reproduz o destino do instalador atual. Quando `CODEX_HOME`
+diverge desse destino, o plano registra o conflito e deixa a descoberta
+efetiva do cliente para qualificação própria. Presença e fingerprints em disco
+são evidência de distribuição. O carregamento pelo cliente exige outra prova.
+
+A #98 reserva o registro de ownership para a entrega de escrita gerenciada.
+Essa entrega precisa vincular provider, escopo e destino ao fingerprint
+efetivamente escrito, validar novamente o plano antes de gravar e comprovar
+recuperação sem perder conteúdo do usuário. O plano atual não grava o registro
+nem autoriza operações do instalador legado.
+[Issue de distribuição](https://github.com/oalangomes/RunnerOps/issues/98).
+
 ## Instalação
 
 Instale as skills canônicas e a projeção global do operador nos destinos de usuário suportados (Codex, Copilot, Claude e agentes genéricos):

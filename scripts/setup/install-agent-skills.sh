@@ -10,6 +10,11 @@ TOOL="all"
 SCOPE="user"
 PROJECT_DIR="$(pwd)"
 DRY_RUN=0
+PLAN=0
+LIST=0
+JSON=0
+PLAN_ROWS=()
+DISTRIBUTION="$SCRIPT_DIR/agent-skills-distribution.py"
 SELECTED_SKILL=""
 
 usage() {
@@ -24,6 +29,7 @@ Opcoes:
   --project-dir PATH   raiz do projeto para --scope project
   --skill NAME         instala apenas uma skill
   --dry-run            mostra destinos sem escrever
+  --plan [--json]      compara artefatos e ownership sem escrever
   --list               lista skills canonicas
   -h, --help           mostra ajuda
 
@@ -104,107 +110,33 @@ projected_operator_path() {
   esac
 }
 
-render_markdown_projection() {
-  local source_file="$1" target_file="$2"
-  python3 - "$source_file" "$target_file" <<'PY'
-import re
-import sys
-from pathlib import Path
-
-source = Path(sys.argv[1])
-target = Path(sys.argv[2])
-text = source.read_text(encoding='utf-8')
-header = {}
-body = text
-match = re.match(r'^---\n(.*?)\n---\n(.*)$', text, re.S)
-if match:
-    frontmatter, body = match.groups()
-    for line in frontmatter.splitlines():
-        if ':' not in line:
-            continue
-        key, value = line.split(':', 1)
-        header[key.strip()] = value.strip().strip('"\'')
-    body = body.strip()
-else:
-    body = text.strip()
-name = header.get('name', 'runnerops-operator')
-description = header.get('description', 'RunnerOps orchestration persona')
-frontmatter_lines = ['---', f'name: {name}', f'description: {description}', '---', '']
-content = '\n'.join(frontmatter_lines) + body + '\n'
-target.write_text(content, encoding='utf-8')
-PY
-}
-
-render_codex_projection() {
-  local source_file="$1" target_file="$2"
-  python3 - "$source_file" "$target_file" <<'PY'
-import json
-import re
-import sys
-from pathlib import Path
-
-source = Path(sys.argv[1])
-target = Path(sys.argv[2])
-text = source.read_text(encoding='utf-8')
-header = {}
-body = text
-match = re.match(r'^---\n(.*?)\n---\n(.*)$', text, re.S)
-if match:
-    frontmatter, body = match.groups()
-    for line in frontmatter.splitlines():
-        if ':' not in line:
-            continue
-        key, value = line.split(':', 1)
-        header[key.strip()] = value.strip().strip('"\'')
-    body = body.strip()
-else:
-    body = text.strip()
-name = header.get('name', 'runnerops-operator')
-description = header.get('description', 'RunnerOps orchestration persona')
-with target.open('w', encoding='utf-8') as fh:
-    fh.write(f'name = {json.dumps(name)}\n')
-    fh.write(f'description = {json.dumps(description)}\n')
-    fh.write(f'developer_instructions = {json.dumps(body)}\n')
-PY
-}
-
 install_operator_projection() {
   local tool="$1" scope="$2"
-  local target_dir target_file
+  local target_dir target_file legacy_dir legacy_file
 
-  target_dir="$(dirname "$(projected_operator_path "$tool" "$scope")")"
   target_file="$(projected_operator_path "$tool" "$scope")"
+  target_dir="$(dirname "$target_file")"
+  legacy_dir="$target_dir/runnerops-operator"
+  case "$tool" in
+    codex) legacy_file="$legacy_dir/AGENT.md" ;;
+    copilot) legacy_file="$target_dir/runnerops-operator.md" ;;
+    claude) legacy_file="$target_dir/runnerops-operator.agent.md" ;;
+    agents) legacy_file="$target_dir/runnerops-operator.toml" ;;
+  esac
 
+  if [[ "$PLAN" -eq 1 ]]; then
+    PLAN_ROWS+=("$tool" agent runnerops-operator "$OPERATOR_FILE" "$target_file" "$legacy_dir" "$legacy_file")
+    return 0
+  fi
   if [[ "$DRY_RUN" -eq 1 ]]; then
     echo "[DRY] $tool: operator -> $target_file"
     return 0
   fi
 
   mkdir -p "$target_dir"
-
-  case "$tool" in
-    codex)
-      rm -rf "$target_dir/runnerops-operator"
-      rm -f "$target_dir/runnerops-operator/AGENT.md"
-      render_codex_projection "$OPERATOR_FILE" "$target_file"
-      ;;
-    copilot)
-      rm -rf "$target_dir/runnerops-operator"
-      rm -f "$target_dir/runnerops-operator.md"
-      render_markdown_projection "$OPERATOR_FILE" "$target_file"
-      ;;
-    claude)
-      rm -rf "$target_dir/runnerops-operator"
-      rm -f "$target_dir/runnerops-operator.agent.md"
-      render_markdown_projection "$OPERATOR_FILE" "$target_file"
-      ;;
-    agents)
-      rm -rf "$target_dir/runnerops-operator"
-      rm -f "$target_dir/runnerops-operator.toml"
-      render_markdown_projection "$OPERATOR_FILE" "$target_file"
-      ;;
-  esac
-
+  rm -rf "$legacy_dir"
+  rm -f "$legacy_file"
+  python3 -B "$DISTRIBUTION" render "$tool" "$OPERATOR_FILE" "$target_file"
   echo "[OK] $tool: operator -> $target_file"
 }
 
@@ -274,6 +206,10 @@ install_one_skill() {
     legacy_target="$destination_root/$legacy"
   fi
 
+  if [[ "$PLAN" -eq 1 ]]; then
+    PLAN_ROWS+=("$tool" skill "$skill" "$source_dir" "$target" "$legacy_target" "")
+    return 0
+  fi
   if [[ "$DRY_RUN" -eq 1 ]]; then
     if [[ -n "$legacy_target" && -d "$legacy_target" ]]; then
       echo "[DRY] $tool: migrate $legacy -> $skill"
@@ -325,7 +261,9 @@ install_for_tool() {
       continue
     fi
 
-    validate_skill "$source_dir"
+    if [[ "$PLAN" -eq 0 || ! ( -L "$SKILLS_DIR" || -L "$source_dir" || -L "$source_dir/SKILL.md" ) ]]; then
+      validate_skill "$source_dir"
+    fi
     install_one_skill "$source_dir" "$destination" "$tool"
     installed=$((installed + 1))
   done
@@ -361,9 +299,17 @@ while (($#)); do
       DRY_RUN=1
       shift
       ;;
+    --plan)
+      PLAN=1
+      shift
+      ;;
+    --json)
+      JSON=1
+      shift
+      ;;
     --list)
-      list_skills
-      exit 0
+      LIST=1
+      shift
       ;;
     -h|--help)
       usage
@@ -376,6 +322,15 @@ while (($#)); do
   esac
 done
 
+if [[ "$PLAN" -eq 1 && ( "$DRY_RUN" -eq 1 || "$LIST" -eq 1 ) ]]; then
+  die "--plan deve ser executado separadamente de --dry-run e --list"
+fi
+[[ "$JSON" -eq 0 || "$PLAN" -eq 1 ]] || die "--json requer --plan"
+if [[ "$LIST" -eq 1 ]]; then
+  list_skills
+  exit 0
+fi
+
 [[ -d "$SKILLS_DIR" ]] || die "diretorio de skills nao encontrado: $SKILLS_DIR"
 
 case "$SCOPE" in
@@ -384,7 +339,12 @@ case "$SCOPE" in
 esac
 
 if [[ "$SCOPE" == "project" ]]; then
-  PROJECT_DIR="$(realpath -m "$PROJECT_DIR")"
+  if [[ "$PLAN" -eq 1 ]]; then
+    # Keep symbolic components visible to the read-only planner.
+    PROJECT_DIR="$(realpath -ms -- "$PROJECT_DIR")"
+  else
+    PROJECT_DIR="$(realpath -m "$PROJECT_DIR")"
+  fi
   [[ -d "$PROJECT_DIR" ]] || die "project-dir nao existe: $PROJECT_DIR"
 fi
 
@@ -404,3 +364,12 @@ case "$TOOL" in
     die "tool invalida: $TOOL"
     ;;
 esac
+
+if [[ "$PLAN" -eq 1 ]]; then
+  provenance_rc=0
+  provenance="$(
+    ACTIONS_RUNNERS_HOME="$RUNNEROPS_PLATFORM_HOME" "$RUNNEROPS_PLATFORM_HOME/runnerctl" version --json
+  )" || provenance_rc=$?
+  [[ "$provenance_rc" -eq 0 || "$provenance_rc" -eq 3 ]] || die "diagnóstico de origem indisponível"
+  printf '%s\0' "${PLAN_ROWS[@]}" | python3 -B "$DISTRIBUTION" plan "$SCOPE" "$provenance"
+fi

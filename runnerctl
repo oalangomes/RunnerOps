@@ -89,6 +89,8 @@ Packages, CI and skills:
   runnerctl package ensure [--version VERSION|latest] [--arch auto|x64|arm64]
   runnerctl ci watch [owner/repo|.] [--sha SHA | --pr NUMERO] [--json] [--timeout SEGUNDOS] [--interval SEGUNDOS]
   runnerctl skills list
+  runnerctl skills plan [codex|copilot|claude|agents|all] [--scope user|project]
+                        [--project-dir PATH] [--skill NAME] [--json]
   runnerctl skills install [codex|copilot|claude|agents|all]
 
 Platform:
@@ -419,6 +421,8 @@ EOF
       cat <<'EOF'
 Uso:
   runnerctl skills list
+  runnerctl skills plan [codex|copilot|claude|agents|all] [--scope user|project]
+                        [--project-dir PATH] [--skill NAME] [--json]
   runnerctl skills install [codex|copilot|claude|agents|all]
 EOF
       ;;
@@ -523,6 +527,18 @@ if [[ "${1:-}" == version ]]; then
     exit 0
   fi
   die "consulte runnerctl help version"
+fi
+
+# Planning uses the selected artifact source and caller's destinations only.
+if [[ "${1:-}" == skills && "${2:-}" == plan ]]; then
+  plan_platform="$(resolve_platform_home)"
+  shift 2
+  plan_tool=()
+  if [[ -n "${1:-}" && "$1" != --* ]]; then
+    plan_tool=(--tool "$1")
+    shift
+  fi
+  exec "$plan_platform/scripts/setup/install-agent-skills.sh" --plan "${plan_tool[@]}" "$@"
 fi
 
 PLATFORM_HOME="$(resolve_platform_home)"
@@ -1891,7 +1907,7 @@ case "$cmd" in
         exec "$SETUP_ROOT/install-agent-skills.sh" --tool "$tool"
         ;;
       *)
-        die "skills aceita list ou install"
+        die "skills aceita list, plan ou install"
         ;;
     esac
     ;;

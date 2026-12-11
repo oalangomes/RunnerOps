@@ -136,3 +136,11 @@ O sinal dedicado pode aliviar varredura de jobs para aquele perfil e melhorar te
 | Fora da sequência | PARKED #72/#139/#152/#153, DEFER #156, NOT_PLANNED #155 | Reavaliar #156 após #105 e #144. Demais itens dependem de evidência de necessidade. |
 
 Projetos novos devem passar por unit, contrato, integração e segurança proporcionais ao slice. Para mutações futuras, cobrar concorrência, idempotência, migração, recuperação e dogfood controlado em ambiente real. Para hooks, incluir coexistência, latência, timeout, tokens e ausência de efeito em atividade comum. Atualizar catálogo, skills, Operator quando aplicável e contratos juntos. Nenhuma proposta requer billing no caminho local. A precedência é contrato e evidência antes de automação.
+
+## Adendo histórico · 11/12/2026
+
+O retrato acima corresponde a 27/11/2026, quando `master` e a tag `v0.6.0` apontavam para `5a72fa1` e a PR #150 estava aberta.
+
+Em 28/11/2026, às 00:40 no horário de Brasília, a [PR #150](https://github.com/oalangomes/RunnerOps/pull/150) entrou integralmente em `master` no commit [`ccd55e6`](https://github.com/oalangomes/RunnerOps/commit/ccd55e69ee2ee0909fbf629f32a852737b2a77d9), antes do fatiamento aprovado. O merge acrescentou `runnerctl workflow discover`, `adopt`, `reconcile` e `intelligence`, além da quarta skill, `runnerops-workflow-adoption`. A tag `v0.6.0` continua identificando o recorte anterior. A disponibilidade na instalação depende da plataforma selecionada.
+
+O fechamento automático das issues #146, #147, #148 e #149 registra o merge. O aceite de cada issue depende de evidência própria. A reconciliação posterior deve verificar a completude da descoberta, a propagação de resultados inconclusivos e as condições de segurança do `adopt --apply`.

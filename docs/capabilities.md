@@ -7,8 +7,8 @@ RunnerOps é um laboratório e gestor de runners do GitHub Actions para coding a
 | Recorte | Superfície verificada |
 |---|---|
 | Release `v0.6.0` (`5a72fa1`) | `runnerctl --version`, três skills canônicas e a persona Operator. A família `runnerctl workflow` e o diagnóstico `version --json` estão ausentes. |
-| `master` em 11/12/2026 (`ccd55e6`) | A [PR #150](https://github.com/oalangomes/RunnerOps/pull/150) acrescentou a família `workflow` e a quarta skill, `runnerops-workflow-adoption`. O diagnóstico `version --json` pertence à [PR #158](https://github.com/oalangomes/RunnerOps/pull/158), ainda sem release neste recorte. |
-| Instalação observada em 11/12/2026 | Wrapper no PATH declarou `0.6.0` e selecionou um checkout em `5a72fa1`, verificado independentemente. A CLI rejeitou `version --json` e `help workflow`. `skills list` mostrou três skills disponíveis na plataforma selecionada. A instalação e o carregamento das skills nos clientes ficaram UNKNOWN. |
+| Base integrada de `master` em 11/12/2026 (`fd49959`) | Inclui a quarta skill e os comandos de workflow da #150, com descoberta corrigida e `adopt --apply` suspenso pela [PR #159](https://github.com/oalangomes/RunnerOps/pull/159). A [PR #158](https://github.com/oalangomes/RunnerOps/pull/158) acrescenta `version --json` à plataforma pós-release. |
+| Instalação observada em 11/12/2026 | Wrapper no PATH declarou `0.6.0` e selecionou um checkout em `5a72fa1`, verificado independentemente. A CLI rejeitou `version --json` e `help workflow`. `skills list` mostrou três skills disponíveis na plataforma selecionada. A instalação e o carregamento das skills nos clientes ficaram UNKNOWN. O Python do PATH tinha PyYAML 6.0.1 na inspeção. A presença do parser por si só não acrescenta comandos ao wrapper instalado. |
 
 `runnerctl --version` identifica o wrapper encontrado no PATH. `runnerctl version --json` compara esse wrapper com a declaração de versão da plataforma efetivamente selecionada, seguindo a mesma resolução usada pela CLI. O comando é local e somente leitura. Ele não carrega configuração da máquina, não executa o wrapper da plataforma e não expõe caminhos no JSON.
 
@@ -40,15 +40,20 @@ As versões indicam disponibilidade em código publicado quando houve release. A
 
 ## Comandos de workflow em `master`
 
-As interfaces abaixo estão implementadas em `ccd55e6`. A qualificação por issue permanece em revisão após a integração da #150.
+As interfaces abaixo refletem a mitigação em `fd49959`. Discovery, adoption plan
+e reconciliation dependem de PyYAML no `python3` efetivamente usado pelo
+`runnerctl`. O CI valida PyYAML 6.0.3 em ambiente isolado. Sem o parser, a
+descoberta retorna INCONCLUSIVE com `YAML_PARSER_UNAVAILABLE`; o plano bloqueia
+e a reconciliação preserva o estado inconclusivo. A instalação da dependência
+é explícita. [Contrato de descoberta](workflow-discovery.md).
 
 | Interface pública | Evidência disponível e limite de qualificação |
 |---|---|
-| `workflow discover [PATH] --json` | Análise estática local. A cobertura estrutural do YAML e a detecção de jobs omitidos ainda exigem correção e verificação ([#146](https://github.com/oalangomes/RunnerOps/issues/146)). |
-| `workflow adopt [PATH] --profile hosted\|local-first\|hybrid --plan --json` | Simulação local. Um plano depende da completude da descoberta e da identidade dos jobs. |
-| `workflow adopt [PATH] --profile PROFILE --apply --expect-fingerprint SHA --yes --json` | Mutação de YAML local disponível nesse commit. Fingerprint e consentimento têm contratos. Identidade do repositório, autorização da rota, segurança e completude exigem qualificação antes de uso operacional ([#147](https://github.com/oalangomes/RunnerOps/issues/147)). |
-| `workflow reconcile [PATH] --policy-evidence FILE --repository OWNER/REPO --json` | Comparação somente leitura com evidência fornecida pelo operador. A qualificação depende da cobertura da descoberta e de evidência aplicável ao repositório ([#148](https://github.com/oalangomes/RunnerOps/issues/148)). |
-| `workflow intelligence [OWNER/REPO] --since DURATION --json` ou `workflow intelligence --evidence FILE [--jobs-evidence FILE] --json` | Diagnóstico com coleta delimitada ou replay offline. Review por modelo é opt-in e segue o contrato de `runnerctl review`. A qualificação exige provar proveniência, lacunas e utilidade do diagnóstico por workload ([#149](https://github.com/oalangomes/RunnerOps/issues/149)). |
+| `workflow discover [PATH] --json` | Descoberta estática local com enumeração de chaves entre aspas e indentação YAML válida. Estruturas e rotas sem evidência suficiente permanecem INCONCLUSIVE. Identidade, visibilidade e necessidade da rota ainda exigem qualificação ([#146](https://github.com/oalangomes/RunnerOps/issues/146)). |
+| `workflow adopt [PATH] --profile hosted\|local-first\|hybrid --plan --json` | Simulação local com fingerprint. Descoberta inconclusiva bloqueia o plano, inclusive para seleção explícita de jobs. Rota autorizada e trust exigem prova própria. |
+| `workflow adopt [PATH] --profile PROFILE --apply --expect-fingerprint SHA --yes --json` | Suspenso. Retorna exit 2 com `ADOPTION_APPLY_SUSPENDED`, inclusive com fingerprint atual e consentimento. Reativação exige identidade repo/ref/job, rota autorizada, trust, completude e recuperação qualificados ([#147](https://github.com/oalangomes/RunnerOps/issues/147)). |
+| `workflow reconcile [PATH] --policy-evidence FILE --repository OWNER/REPO --json` | Comparação somente leitura com evidência fornecida pelo operador. Preserva UNKNOWN para jobs afetados por descoberta inconclusiva. Proveniência, idade, acesso a grupos e policy efetiva dependem de qualificação própria ([#148](https://github.com/oalangomes/RunnerOps/issues/148)). |
+| `workflow intelligence [OWNER/REPO] --since DURATION --json` ou `workflow intelligence --evidence FILE [--jobs-evidence FILE] --json` | Diagnóstico com coleta delimitada ou replay offline. No modo local preserva a descoberta inconclusiva no diagnóstico e no replay. A estrutura por revisão fica UNKNOWN sem prova. Review por modelo é opt-in. Proveniência por workflow/tentativa e ganho para diagnóstico de runners ainda exigem prova ([#149](https://github.com/oalangomes/RunnerOps/issues/149)). |
 
 ## Rubrica de qualificação
 

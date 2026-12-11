@@ -129,6 +129,8 @@ for skill in "$PRE" "$MANAGE" "$PERF" "$ROOT/skills/runnerops-workflow-adoption/
 done
 require_text "$MATRIX" '## Comandos de workflow em `master`' "matriz deve identificar a master após a integração da PR 150"
 require_text "$MATRIX" 'runnerops-workflow-adoption' "matriz deve registrar a quarta skill"
+require_text "$MATRIX" 'YAML_PARSER_UNAVAILABLE' "matriz deve preservar evidência de descoberta sem PyYAML"
+require_text "$MATRIX" 'ADOPTION_APPLY_SUSPENDED' "matriz deve refletir a suspensão do apply"
 require_text "$ROOT/skills/README.md" '../docs/capabilities.md' "catálogo deve apontar para a matriz"
 for skill in "$PRE" "$MANAGE" "$PERF"; do
   require_text "$skill" 'runnerctl report . --since 24h --json' "diagnóstico transversal deve usar evidências limitadas"

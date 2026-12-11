@@ -6,6 +6,7 @@ python3 -B - "$ROOT" <<'PY'
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -50,9 +51,8 @@ with tempfile.TemporaryDirectory() as temporary:
     assert list(project.iterdir()) == []
 
     installer = platform / "scripts/setup/install-agent-skills.sh"
-    subprocess.run([str(installer), "--tool", "codex", "--skill", skill], env=env, check=True,
-                   capture_output=True)
     target = Path(expected["destination"])
+    shutil.copytree(platform / "skills" / skill, target)
     entry = target / "SKILL.md"
     original = entry.read_bytes()
 
@@ -93,10 +93,13 @@ with tempfile.TemporaryDirectory() as temporary:
         absent = plan(env, tool, "runnerops-operator")["artifacts"][0]
         subprocess.run([str(installer), "--tool", tool, "--skill", "runnerops-operator"], env=env,
                        check=True, capture_output=True)
-        present = plan(env, tool, "runnerops-operator", 3)["artifacts"][0]
+        present = plan(env, tool, "runnerops-operator")["artifacts"][0]
         assert present["content_status"] == "MATCH", (tool, present)
         assert present["installed_fingerprint"] == absent["source_fingerprint"]
-        assert present["ownership"] == "UNKNOWN"
+        assert present["ownership"] == "MANAGED" and present["action"] == "KEEP"
+        record = present["ownership_record"]
+        assert record["platform_version"] == empty["platform_version"]
+        assert record["platform_revision"] == empty["platform_revision"]
 
     assert not (root / "config").exists()
 print("[PASS] Agent Skills plan preserves drift, ownership, aliases, symlinks and rendered projections")

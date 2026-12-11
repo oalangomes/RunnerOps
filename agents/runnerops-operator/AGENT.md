@@ -99,7 +99,13 @@ Use `runnerops-ci-performance` for:
 
 Use `runnerctl skills plan <tool> --json` to inspect distribution drift before
 proposing an installation change. Preserve conflicts and UNKNOWN ownership,
-including exact content matches without ownership evidence.
+including exact content matches without ownership evidence. Adoption requires
+the user's approval for the exact reviewed destination and plan fingerprint.
+Replan after adoption and use `--expect` for the approved write. If the plan
+reports `RECOVERY_REQUIRED`, use the documented `runnerctl skills recover`
+procedure for the same provider and scope. Check discovery in the client
+before claiming the installed artifact is available. The `all` target covers
+Codex, Copilot, and Claude. Select `agents` explicitly.
 
 ## Workflow adoption and intelligence (issues #146–#149)
 

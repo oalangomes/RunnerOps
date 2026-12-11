@@ -49,82 +49,71 @@ O autoscale contínuo continua sendo determinístico e governado por RunnerOps; 
 
 A skill `runnerops-workflow-adoption` usa a família pública `runnerctl workflow` para as quatro etapas separadas: discovery/audit, adoption com plano e fingerprint somente leitura, reconciliation com evidências e intelligence com OperationalEvidence/review. `workflow adopt --apply` está suspenso. Descoberta inconclusiva permanece visível nos comandos dependentes. O `runnerops-operator` compõe essa skill globalmente; não existem agentes por workflow ou heurísticas novas de autoscale.
 
-## Reconciliação somente leitura
+## Distribuição gerenciada
 
-Use o plano para comparar os artefatos canônicos do checkout selecionado com os
-destinos do instalador.
+Use o plano para conferir o que será instalado e quais destinos precisam de
+revisão antes de escrever.
 
 ```bash
 runnerctl skills plan codex --json
 runnerctl skills plan copilot --scope project --project-dir . --skill runnerops-manage-runners --json
+runnerctl skills install all --dry-run
 ```
 
-O contrato `AgentSkillsDistributionPlan` v1 identifica a versão e revisão da
-plataforma, o escopo, a origem e o destino exatos. O fingerprint SHA-256 de uma
-skill cobre arquivos e caminhos relativos, inclusive arquivos extras no
-destino. Para o Operator, cobre os bytes da projeção do provider. O fingerprint
-do plano vincula a seleção, os hashes e os conflitos observados. Revisão
-`null` significa UNKNOWN.
+O contrato `AgentSkillsDistributionPlan` v1 inclui provider, escopo, versão e
+revisão do checkout, origem, destino exato e fingerprints SHA-256. Para uma
+skill, o fingerprint cobre a árvore de caminhos e bytes. Para o Operator,
+cobre os bytes da projeção. Revisão `null` significa UNKNOWN. O fingerprint
+do plano vincula a seleção, os hashes, o estado de ownership e as identidades
+dos diretórios observados. O plano é somente leitura e retorna 3 se houver
+conflito.
 
-Um destino livre gera `ADD` como proposta. Uma colisão por nome, um alias
-legado, um symlink ou um destino com ownership sem prova gera `CONFLICT`.
-Conteúdo igual gera `MATCH`, com ownership UNKNOWN até existir registro
-verificável de instalação. Conteúdo editado gera `DRIFT`. Exit 0 indica plano
-sem conflitos. Exit 3 preserva os blockers. O plano é local, determinístico e
-somente leitura, e o código do artefato permanece intacto.
+| Ação | Condição |
+|---|---|
+| `ADD` | O destino está livre. Inclui reparo de artefato gerenciado ausente. |
+| `KEEP` | O conteúdo gerenciado confere com o registro e com a origem selecionada. |
+| `UPDATE` | O destino ainda confere com o registro e há novos bytes na origem. |
+| `REMOVE` | Há remoção explícita, alias declarado ou artefato gerenciado que saiu do catálogo. |
+| `CONFLICT` | Há conteúdo sem ownership, edição posterior, symlink, redirecionamento, colisão ou estado inconclusivo. |
 
-O alvo user Codex reproduz o destino do instalador atual. Quando `CODEX_HOME`
-diverge desse destino, o plano registra o conflito e deixa a descoberta
-efetiva do cliente para qualificação própria. Presença e fingerprints em disco
-são evidência de distribuição. O carregamento pelo cliente exige outra prova.
-
-A #98 reserva o registro de ownership para a entrega de escrita gerenciada.
-Essa entrega precisa vincular provider, escopo e destino ao fingerprint
-efetivamente escrito, validar novamente o plano antes de gravar e comprovar
-recuperação sem perder conteúdo do usuário. O plano atual não grava o registro
-nem autoriza operações do instalador legado.
-[Issue de distribuição](https://github.com/oalangomes/RunnerOps/issues/98).
-
-## Instalação
-
-Instale as skills canônicas e a projeção global do operador nos destinos de usuário suportados (Codex, Copilot, Claude e agentes genéricos):
+Escolha o provider e, se desejar, uma única skill ou a projeção
+`runnerops-operator`. O catálogo descobre `skills/<name>/SKILL.md` e valida
+o nome declarado. O alvo `all` inclui Codex, Copilot e Claude. Solicite
+`agents` explicitamente para instalar no destino genérico.
 
 ```bash
 runnerctl skills install all
+runnerctl skills install claude --skill runnerops-manage-runners
+runnerctl skills install codex --skill runnerops-operator
 ```
 
-Ou escolha uma ferramenta:
+Uma instalação seletiva pode reconciliar os aliases gerenciados do artefato que
+foi selecionado. A reconciliação dos demais artefatos fica para uma instalação
+completa. A CLI e o instalador direto usam as mesmas proteções.
+
+### Adoção, remoção e recuperação
+
+Adoção é uma declaração explícita de ownership do snapshot observado. Revise
+os arquivos, registre quais edições pertencem ao usuário e obtenha aprovação
+para o destino exato. Mesmo quando o conteúdo está igual ao catálogo, o plano
+mostra ownership UNKNOWN até haver registro. Adoção grava só o registro.
+Versão e revisão do conteúdo adotado ficam desconhecidas.
 
 ```bash
-runnerctl skills install codex
-runnerctl skills install copilot
-runnerctl skills install claude
-runnerctl skills install agents
+runnerctl skills plan copilot --skill runnerops-pr-validation --json
+runnerctl skills adopt copilot --skill runnerops-pr-validation   --destination "$HOME/.copilot/skills/runnerops-pr-validation"   --expect "$FINGERPRINT_DO_PLANO"
 ```
 
-A instalação global é separada do install por repositório: o operador canônico continua em `agents/runnerops-operator/AGENT.md`, enquanto cada provider recebe apenas uma projeção fina compatível do mesmo conteúdo.
+Replaneje depois de adotar. Quando o novo plano mostrar `UPDATE`, revise
+a diferença e use o novo fingerprint com `skills install --expect`.
+Para remoção explícita, use `skills plan --remove --skill NAME` seguido de
+`skills remove --skill NAME --expect SHA256`. Repita provider, escopo e
+diretório de projeto em todas as etapas. Um plano desatualizado retorna 3.
 
-Instale somente uma skill:
-
-O installer descobre automaticamente cada `skills/<name>/SKILL.md`: o mesmo nome listado por `--list` é aceito por `--skill <name>`, sem cadastro manual. Targets inexistentes falham antes de qualquer escrita. `runnerops-operator` é a exceção explícita de Agent, não uma Skill.
-
-```bash
-./scripts/setup/install-agent-skills.sh \
-  --tool claude \
-  --skill runnerops-manage-runners
-```
-
-Instale o operador canônico em um provider específico:
-
-```bash
-./scripts/setup/install-agent-skills.sh --tool codex --skill runnerops-operator
-```
-
-Visualize o que seria feito sem gravar:
-
-```bash
-./scripts/setup/install-agent-skills.sh --tool all --dry-run
-```
+Se aparecer `RECOVERY_REQUIRED`, use `runnerctl skills recover <provider>`
+com o mesmo escopo e diretório de projeto. O comando verifica os dois lados da
+troca e restaura o estado anterior quando a evidência confere. Veja o
+[procedimento operacional e a qualificação por cliente](../docs/skills-distribution.md).
 
 ## Destinos no nível do usuário
 
@@ -181,7 +170,10 @@ As skills nunca embutem nem persistem registration tokens do GitHub Runner.
 
 ## Migração de nomes anteriores
 
-Ao instalar uma skill com o nome novo, o installer remove somente o diretório legado conhecido correspondente antes de gravar a versão `runnerops-*`. Ele não remove outras skills nem diretórios desconhecidos.
+Um alias conhecido sem ownership bloqueia a migração. Adote o alias pelo
+caminho exato após revisar seu conteúdo ou mova-o manualmente para fora da
+descoberta. O plano de migração remove somente o alias com registro válido e
+preserva o conteúdo anterior no backup da transação.
 
 | Nome anterior | Nome atual |
 |---|---|

@@ -705,9 +705,10 @@ skills/
 └── README.md
 ```
 
-Instale nos três clientes principais:
+Confira o plano e instale nos três destinos explícitos de `all`. Solicite `agents` à parte.
 
 ```bash
+runnerctl skills plan all --json
 runnerctl skills install all
 ```
 
@@ -726,7 +727,7 @@ A skill `runnerops-manage-runners` cobre inventário, lifecycle verificado, cada
 
 A skill `runnerops-ci-performance` faz análise read-only de arquitetura/performance do GitHub Actions, separando evidência `STATIC`, `OBSERVED` e `ESTIMATED` e evitando recomendar otimizações sem prova.
 
-Veja [skills/README.md](skills/README.md) para destinos e instalação local por projeto.
+Veja o [catálogo de Agent Skills](skills/README.md) para instalação seletiva, adoção de cópias existentes, remoção e recuperação.
 
 ## Configuração por máquina
 

@@ -13,7 +13,7 @@ Read-only GitHub CLI/API calls are allowed only when remote runner registration/
 
 ## Check the installed version
 
-Run `runnerctl version --json` in the same shell that will perform the operation. With an older CLI, use `runnerctl --version` and treat the selected platform version as unknown unless independently verified. A mismatch, missing evidence, or an unavailable command blocks claims about installed capabilities. Report the discrepancy and verify the intended version before a mutation. Use the [RunnerOps capability matrix](https://github.com/oalangomes/RunnerOps/blob/master/docs/capabilities.md) for the contract and qualification criteria. Read an installation mismatch as diagnostic evidence; upgrades require separate intent.
+Run `runnerctl version --json` in the same shell that will perform the operation. With an older CLI, use `runnerctl --version` and treat the selected platform version as unknown unless independently verified. A mismatch, missing evidence, or an unavailable command blocks claims about installed capabilities. Report the discrepancy and verify the intended version before a mutation. Use the [RunnerOps capability matrix](https://github.com/oalangomes/RunnerOps/blob/master/docs/capabilities.md) for the contract and qualification criteria. Read an installation mismatch as diagnostic evidence; upgrades require separate intent. A null `platform_revision` leaves the checkout revision UNKNOWN, including when the declared versions match.
 
 ## Platform check and host bootstrap
 

@@ -450,8 +450,39 @@ resolve_platform_home() {
   printf '%s\n' "$candidate"
 }
 
+platform_git_revision() {
+  local platform="$1" metadata root git_dir backlink
+  local dotgit="$platform/.git"
+  # A direct checkout owns its metadata. A linked worktree must have a
+  # reciprocal gitfile link, so a copied pointer cannot identify another HEAD.
+  [[ ! -L "$dotgit" && ( -d "$dotgit" || -f "$dotgit" ) ]] || return 1
+
+  # This is an offline probe. Inherited Git paths, config and trace variables
+  # can redirect discovery or write files even when using read-only commands.
+  local -a git=(
+    env -i "PATH=$PATH" LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+    GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=
+    git --no-replace-objects -C "$platform"
+  )
+  metadata="$("${git[@]}" rev-parse --show-toplevel --absolute-git-dir)" || return 1
+  root="${metadata%%$'\n'*}"
+  git_dir="${metadata#*$'\n'}"
+  [[ "$git_dir" != "$metadata" && "$(realpath -e -- "$root")" == "$platform" ]] || return 1
+
+  if [[ -f "$dotgit" ]]; then
+    [[ -f "$git_dir/commondir" ]] || return 1
+    IFS= read -r backlink < "$git_dir/gitdir" || return 1
+    if [[ "$backlink" != /* ]]; then
+      backlink="$git_dir/$backlink"
+    fi
+    [[ "$(realpath -e -- "$backlink")" == "$dotgit" ]] || return 1
+  fi
+
+  "${git[@]}" rev-parse --verify 'HEAD^{commit}'
+}
+
 version_json() {
-  local platform platform_version revision prefix
+  local platform platform_version revision
   local status=unknown reason=PLATFORM_UNAVAILABLE platform_json=null revision_json=null
   local version_pattern='^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.+-]+)?$'
 
@@ -467,11 +498,9 @@ version_json() {
         status=mismatch reason=VERSIONS_DIFFER
       fi
     fi
-    if prefix="$(git -C "$platform" rev-parse --show-prefix 2>/dev/null)" && [[ -z "$prefix" ]]; then
-      revision="$(git -C "$platform" rev-parse --verify HEAD 2>/dev/null || true)"
-      if [[ "$revision" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
-        revision_json="\"$revision\""
-      fi
+    if revision="$(platform_git_revision "$platform" 2>/dev/null)" &&
+      [[ "$revision" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+      revision_json="\"$revision\""
     fi
   fi
   printf '{"schema_version":1,"wrapper_version":"%s","platform_version":%s,"platform_revision":%s,"status":"%s","reason":"%s"}\n' \

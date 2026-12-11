@@ -116,6 +116,11 @@ for skill in "$PRE" "$MANAGE" "$PERF" "$OPERATOR"; do
   require_text "$skill" 'runnerctl version --json' "skills e persona devem verificar a versão efetiva"
   require_text "$skill" 'docs/capabilities.md' "skills e persona devem apontar para a matriz canônica"
 done
+for skill in "$PRE" "$MANAGE" "$PERF" "$ROOT/skills/runnerops-workflow-adoption/SKILL.md"; do
+  require_text "$skill" 'A null `platform_revision` leaves the checkout revision UNKNOWN' "match de versão não comprova a revisão"
+done
+require_text "$MATRIX" '## Comandos de workflow em `master`' "matriz deve identificar a master após a integração da PR 150"
+require_text "$MATRIX" 'runnerops-workflow-adoption' "matriz deve registrar a quarta skill"
 require_text "$ROOT/skills/README.md" '../docs/capabilities.md' "catálogo deve apontar para a matriz"
 for skill in "$PRE" "$MANAGE" "$PERF"; do
   require_text "$skill" 'runnerctl report . --since 24h --json' "diagnóstico transversal deve usar evidências limitadas"

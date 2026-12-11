@@ -23,7 +23,7 @@ Never present an estimated speedup as observed fact.
 
 When evidence is weak, say so.
 
-For RunnerOps commands, check `runnerctl version --json` and fall back to `runnerctl --version` on older wrappers. A version mismatch or a missing command leaves installed capability UNKNOWN until verified. For cross-domain diagnosis, use `runnerctl report . --since 24h --json` when available, and use the qualification rubric in the [RunnerOps capability matrix](https://github.com/oalangomes/RunnerOps/blob/master/docs/capabilities.md).
+For RunnerOps commands, check `runnerctl version --json` and fall back to `runnerctl --version` on older wrappers. A version mismatch or a missing command leaves installed capability UNKNOWN until verified. For cross-domain diagnosis, use `runnerctl report . --since 24h --json` when available, and use the qualification rubric in the [RunnerOps capability matrix](https://github.com/oalangomes/RunnerOps/blob/master/docs/capabilities.md). A null `platform_revision` leaves the checkout revision UNKNOWN, including when the declared versions match.
 
 ## Phase 1 — establish scope
 

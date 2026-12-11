@@ -19,7 +19,7 @@ command -v runnerctl
 
 Do not locate the actions-runners checkout yourself or discover and call RunnerOps internal scripts under `scripts/` directly. Use `runnerctl` as the public interface; do not call `svc.sh` or `systemctl` directly.
 
-Check `runnerctl version --json` before using version-dependent commands. Older wrappers may only support `runnerctl --version`. Resolve version drift or mark installed support UNKNOWN before relying on a capability.
+Check `runnerctl version --json` before using version-dependent commands. Older wrappers may only support `runnerctl --version`. Resolve version drift or mark installed support UNKNOWN before relying on a capability. A null `platform_revision` leaves the checkout revision UNKNOWN, including when the declared versions match.
 
 ## Determine whether a local runner is needed
 

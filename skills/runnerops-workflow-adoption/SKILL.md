@@ -5,6 +5,8 @@ description: Govern RunnerOps GitHub Actions workflow discovery, planned runner 
 
 # RunnerOps Workflow Adoption
 
+Verify `runnerctl help workflow` on the selected platform. When available, use `runnerctl version --json` to check version evidence. A null `platform_revision` leaves the checkout revision UNKNOWN, including when the declared versions match.
+
 Use `runnerctl` as the public interface. The RunnerOps Operator composes this
 skill with `runnerops-ci-performance` and `runnerops-manage-runners`.
 

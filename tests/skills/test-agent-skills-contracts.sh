@@ -48,12 +48,7 @@ require_text "$ROOT/skills/runnerops-workflow-adoption/SKILL.md" 'Inconclusive d
 require_text "$PERF" '`workflow_structure.status`' "performance deve distinguir cobertura estrutural de sinais observados"
 
 require_text "$PRE" "name: runnerops-pr-validation" "skill pre-PR deve usar nome RunnerOps canônico"
-require_text "$MANAGE" "name: runnerops-manage-runners" "skill de gestão deve usar nomrequire_text "$OPERATOR" 'runnerops-operator' "agent deve definir a identidade canônica do operador"
-require_text "$OPERATOR" 'runnerctl autoscale enable owner/repo' "agent deve preservar o contrato repository-scoped do core"
-require_text "$OPERATOR" 'enable-all' "agent deve rejeitar a abstração multi-repo no core"
-require_text "$OPERATOR" 'runnerops-manage-runners' "agent deve compor a skill de gestão"
-require_text "$OPERATOR" 'runnerops-pr-validation' "agent deve compor a skill de PR validation"
-require_text "$OPERATOR" 'runnerops-ci-performance' "agent deve compor a skill de performance"e RunnerOps canônico"
+require_text "$MANAGE" "name: runnerops-manage-runners" "skill de gestão deve usar nome RunnerOps canônico"
 require_text "$OPERATOR" "name: runnerops-operator" "agent deve usar nome RunnerOps canônico"
 require_text "$OPERATOR" 'runnerops-operator' "agent deve definir a identidade canônica do operador"
 require_text "$OPERATOR" 'runnerctl autoscale enable owner/repo' "agent deve preservar o contrato repository-scoped do core"
@@ -122,6 +117,28 @@ require_text "$AGENTS" "tests/skills/test-agent-skills-contracts.sh" "AGENTS dev
 require_text "$COPILOT" "Mandatory Agent Skills synchronization" "Copilot instructions deve exigir sincronização das skills"
 require_text "$COPILOT" "No functional change is complete while an affected skill still teaches obsolete behavior." "Copilot deve bloquear skill drift"
 require_text "$COPILOT" "Agent Skills impact: none" "Copilot deve exigir justificativa quando não houver impacto"
+
+MATRIX="$ROOT/docs/capabilities.md"
+[[ -f "$MATRIX" ]] || fail "matriz de capacidades ausente"
+for skill in "$PRE" "$MANAGE" "$PERF" "$OPERATOR"; do
+  require_text "$skill" 'runnerctl version --json' "skills e persona devem verificar a versão efetiva"
+  require_text "$skill" 'docs/capabilities.md' "skills e persona devem apontar para a matriz canônica"
+done
+for skill in "$PRE" "$MANAGE" "$PERF" "$ROOT/skills/runnerops-workflow-adoption/SKILL.md"; do
+  require_text "$skill" 'A null `platform_revision` leaves the checkout revision UNKNOWN' "match de versão não comprova a revisão"
+done
+require_text "$MATRIX" '## Comandos de workflow em `master`' "matriz deve identificar a master após a integração da PR 150"
+require_text "$MATRIX" 'runnerops-workflow-adoption' "matriz deve registrar a quarta skill"
+require_text "$MATRIX" 'YAML_PARSER_UNAVAILABLE' "matriz deve preservar evidência de descoberta sem PyYAML"
+require_text "$MATRIX" 'ADOPTION_APPLY_SUSPENDED' "matriz deve refletir a suspensão do apply"
+require_text "$ROOT/skills/README.md" '../docs/capabilities.md' "catálogo deve apontar para a matriz"
+for skill in "$PRE" "$MANAGE" "$PERF"; do
+  require_text "$skill" 'runnerctl report . --since 24h --json' "diagnóstico transversal deve usar evidências limitadas"
+done
+require_text "$MANAGE" 'runnerctl autoscale history --since 24h --json' "autoscale deve consultar histórico público"
+require_text "$MANAGE" 'provisioned_idle' "provisionamento não implica capacidade online"
+require_text "$MATRIX" 'Nenhuma consulta recorrente de billing em hooks ou autoscale local.' "billing deve ficar fora da automação recorrente"
+require_text "$MATRIX" 'sem alteração automática de `runs-on`' "recomendar rota não pode mutar workflow"
 
 # Executable examples must stay on the public boundary. Prose may explain that
 # internal scripts and systemctl must not be called directly.

@@ -362,7 +362,114 @@ EOF
   pass "ephemeral create reutiliza resolução canônica sem antecipar registration material"
 }
 
+test_version_compares_installed_wrapper_and_platform_without_loading_config() {
+  local platform="$TMP_ROOT/version-platform"
+  local installed="$TMP_ROOT/installed wrapper"
+  local config="$TMP_ROOT/version-config"
+  local output expected_version revision
+
+  make_fake_platform "$platform"
+  mkdir -p "$config/actions-runners" "$installed"
+  printf '%s\n' "$platform" > "$config/actions-runners/platform-home"
+  printf 'exit 79\n' > "$platform/scripts/runner/runtime-env.sh"
+  sed 's/^RUNNERCTL_VERSION=.*/RUNNERCTL_VERSION="0.0.1"/' "$ROOT/runnerctl" > "$installed/runnerctl"
+  chmod +x "$installed/runnerctl"
+  expected_version="$("$ROOT/runnerctl" --version)"
+  expected_version="${expected_version#runnerctl }"
+
+  assert_eq "runnerctl 0.0.1" "$(ACTIONS_RUNNERS_HOME="$TMP_ROOT/missing" "$installed/runnerctl" --version)" \
+    "version legado deve funcionar sem plataforma"
+  output="$(env -u ACTIONS_RUNNERS_HOME XDG_CONFIG_HOME="$config" "$installed/runnerctl" version --json)"
+  python3 -c 'import json, sys; data = json.loads(sys.argv[1]); assert data == {
+    "schema_version": 1, "wrapper_version": "0.0.1", "platform_version": sys.argv[2],
+    "platform_revision": None, "status": "mismatch", "reason": "VERSIONS_DIFFER"}' "$output" "$expected_version"
+
+  output="$(ACTIONS_RUNNERS_HOME="$ROOT" XDG_CONFIG_HOME="$config" "$ROOT/runnerctl" version --json)"
+  revision="$(git -C "$ROOT" rev-parse HEAD)"
+  python3 -c 'import json, sys; data = json.loads(sys.argv[1]); assert data["status"] == "match"
+assert data["wrapper_version"] == data["platform_version"] == sys.argv[2]
+assert data["platform_revision"] == sys.argv[3]' "$output" "$expected_version" "$revision"
+
+  local rc=0
+  output="$(ACTIONS_RUNNERS_HOME="$TMP_ROOT/missing" XDG_CONFIG_HOME="$config" "$installed/runnerctl" version --json)" || rc=$?
+  assert_eq 3 "$rc" "platform home ausente deve resultar inconclusivo"
+  python3 -c 'import json, sys; data = json.loads(sys.argv[1]); assert data["status"] == "unknown"
+assert data["reason"] == "PLATFORM_UNAVAILABLE" and data["platform_version"] is None' "$output"
+  assert_not_contains "$output" "$TMP_ROOT" "evidência de versão não deve expor caminhos do host"
+
+  printf '#!/usr/bin/env bash\nexit 79\n' > "$platform/runnerctl"
+  rc=0
+  output="$(ACTIONS_RUNNERS_HOME="$platform" XDG_CONFIG_HOME="$config" "$installed/runnerctl" version --json)" || rc=$?
+  assert_eq 3 "$rc" "versão indisponível deve resultar inconclusivo sem executar o wrapper selecionado"
+  assert_contains "$output" '"reason":"PLATFORM_VERSION_UNAVAILABLE"' "razão de versão ausente"
+  pass "version --json distingue wrapper, plataforma, divergência e evidência indisponível sem carregar config"
+}
+
+test_version_binds_git_revision_to_selected_platform() {
+  local selected="$TMP_ROOT/selected platform" other="$TMP_ROOT/other platform"
+  local linked="$TMP_ROOT/linked worktree" config="$TMP_ROOT/provenance-config"
+  local plain="$other/nested-platform" output selected_sha other_sha before after
+  local scenario_home="$TMP_ROOT/git-home" redirected="$TMP_ROOT/other-worktree-root" target
+
+  for target in "$selected" "$other"; do
+    make_fake_platform "$target"
+    printf 'exit 79\n' > "$target/scripts/runner/runtime-env.sh"
+    git -C "$target" init -q
+    git -C "$target" add .
+    git -C "$target" -c user.name=Fixture -c user.email=fixture@example.com commit -qm "$target"
+  done
+  selected_sha="$(git -C "$selected" rev-parse HEAD)"
+  other_sha="$(git -C "$other" rev-parse HEAD)"
+  assert_not_contains "$selected_sha" "$other_sha" "fixtures devem ter SHAs distintos"
+
+  git -C "$selected" worktree add -qd "$linked" "$selected_sha"
+  git -C "$linked" -c user.name=Fixture -c user.email=fixture@example.com commit --allow-empty -qm "linked HEAD"
+  ln -s "$selected" "$TMP_ROOT/platform-link"
+  ln -s "$linked/runnerctl" "$TMP_ROOT/wrapper-link"
+  make_fake_platform "$plain"
+  make_fake_platform "$TMP_ROOT/copied-gitfile"
+  cp "$linked/.git" "$TMP_ROOT/copied-gitfile/.git"
+  make_fake_platform "$TMP_ROOT/redirected-dotgit"
+  ln -s "$other/.git" "$TMP_ROOT/redirected-dotgit/.git"
+  git clone -q "$other" "$redirected"
+  git -C "$redirected" config core.worktree "$other"
+
+  mkdir -p "$scenario_home"
+  printf '[core]\n\tworktree = "%s"\n' "$other" > "$scenario_home/.gitconfig"
+  before="$(find "$TMP_ROOT" -type f -print0 | sort -z | xargs -0 sha256sum)"
+
+  output="$(ACTIONS_RUNNERS_HOME="$selected" XDG_CONFIG_HOME="$config" \
+    GIT_DIR="$other/.git" GIT_WORK_TREE="$other" "$ROOT/runnerctl" version --json)"
+  assert_contains "$output" "\"platform_revision\":\"$selected_sha\"" "GIT_DIR/GIT_WORK_TREE devem ser ignorados"
+
+  output="$(HOME="$scenario_home" ACTIONS_RUNNERS_HOME="$TMP_ROOT/platform-link" XDG_CONFIG_HOME="$config" \
+    GIT_COMMON_DIR="$other/.git" GIT_INDEX_FILE="$other/.git/index" GIT_NAMESPACE=wrong \
+    GIT_OBJECT_DIRECTORY="$other/.git/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$other/.git/objects" \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.worktree GIT_CONFIG_VALUE_0="$other" \
+    GIT_CONFIG_GLOBAL="$scenario_home/.gitconfig" GIT_CONFIG_PARAMETERS=invalid \
+    GIT_TRACE="$TMP_ROOT/unwanted-trace.log" "$ROOT/runnerctl" version --json)"
+  assert_contains "$output" "\"platform_revision\":\"$selected_sha\"" "Git deve usar a raiz física sem configuração herdada"
+
+  output="$(ACTIONS_RUNNERS_HOME="$other" XDG_CONFIG_HOME="$config" "$ROOT/runnerctl" version --json)"
+  assert_contains "$output" "\"platform_revision\":\"$other_sha\"" "segunda plataforma deve reportar seu próprio HEAD"
+
+  output="$(env -u ACTIONS_RUNNERS_HOME XDG_CONFIG_HOME="$config" "$TMP_ROOT/wrapper-link" version --json)"
+  assert_contains "$output" "\"platform_revision\":\"$(git -C "$linked" rev-parse HEAD)\"" "worktree deve reportar seu HEAD, inclusive via symlink"
+
+  for target in "$plain" "$TMP_ROOT/copied-gitfile" "$TMP_ROOT/redirected-dotgit" "$redirected"; do
+    output="$(ACTIONS_RUNNERS_HOME="$target" XDG_CONFIG_HOME="$config" "$ROOT/runnerctl" version --json)"
+    assert_contains "$output" '"platform_revision":null' "checkout pai ou metadados de outra raiz não podem certificar o SHA"
+    assert_contains "$output" '"status":"match"' "versão declarada e proveniência Git são evidências independentes"
+  done
+
+  after="$(find "$TMP_ROOT" -type f -print0 | sort -z | xargs -0 sha256sum)"
+  [[ "$before" == "$after" && ! -e "$config" ]] || fail "consulta de versão alterou repositório, trace ou configuração"
+  pass "version --json isola Git e exige proveniência da plataforma selecionada"
+}
+
 main() {
+  test_version_binds_git_revision_to_selected_platform
+  test_version_compares_installed_wrapper_and_platform_without_loading_config
   test_exact_runner_and_group_routing
   test_logs_follow_requires_exact_runner
   test_boot_policy_routing

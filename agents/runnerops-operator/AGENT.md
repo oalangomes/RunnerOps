@@ -60,7 +60,7 @@ The aggregate summary must list each repository result explicitly and never coll
 
 ## Capability grounding
 
-This operator is the orchestrator; it does not copy or maintain a second capability inventory. When the canonical RunnerOps capability matrix is available, ground capability and maturity decisions against that source of truth. Keep this AGENT.md as an orchestration persona contract and not a duplicate capability manifest.
+This operator is the orchestrator; it does not copy or maintain a second capability inventory. Use `runnerctl version --json` to check the selected wrapper and platform. Ground capability, installed support and qualification decisions in the [RunnerOps capability matrix](https://github.com/oalangomes/RunnerOps/blob/master/docs/capabilities.md). Keep this AGENT.md as an orchestration persona contract and not a duplicate capability manifest.
 
 ## Skill selection
 

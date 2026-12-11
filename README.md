@@ -96,8 +96,12 @@ RunnerOps é **Linux + systemd**. WSL2 é apenas um ambiente Linux suportado; ma
 
 ## Catálogo de funcionalidades
 
+Consulte a [matriz de capacidades](docs/capabilities.md) para verificar
+maturidade, versão, escopo, permissões e evidências de qualificação.
+
 | Capacidade | Interface pública |
 |---|---|
+| Versão do wrapper e da plataforma | `runnerctl --version`, `runnerctl version --json` |
 | Inicializar a máquina | `runnerctl init` |
 | Inventário e grupos | `runnerctl list`, `runnerctl groups` |
 | Status e saúde | `runnerctl status`, `runnerctl health`, `runnerctl doctor` |

@@ -4,7 +4,10 @@ from pathlib import Path
 
 from runnerops.operational.report import CAPABILITY_LIMITATIONS, build_report, duration
 
+from .discovery import discover
+
 MAX_EVIDENCE_BYTES = 256 * 1024
+DISCOVERY_GAP = "local_workflow_discovery_inconclusive"
 
 
 def read_evidence(path):
@@ -64,6 +67,10 @@ def analyze(evidence, jobs_evidence=None):
         "period": value.get("period"),
         "ci": {"queued_jobs_observed": queue, "queue_age_seconds": ci.get("queue_age_seconds")},
         "jobs": jobs_summary,
+        "workflow_structure": {
+            "status": "inconclusive" if DISCOVERY_GAP in gaps else "unknown",
+            "reason": DISCOVERY_GAP if DISCOVERY_GAP in gaps else "run_revision_not_verified",
+        },
         "autoscale": {"decisions_by_kind": decisions.get("by_kind", {}),
                       "actions_by_kind": actions.get("by_kind", {}),
                       "actions_by_state": counts},
@@ -76,4 +83,12 @@ def analyze(evidence, jobs_evidence=None):
 
 def live(repository=".", since="24h"):
     seconds = duration(since)
-    return build_report(repository, seconds)
+    evidence = build_report(repository, seconds)
+    if repository == ".":
+        try:
+            incomplete = discover(".")["status"] != "complete"
+        except (OSError, ValueError):
+            incomplete = True
+        if incomplete:
+            evidence["incomplete_evidence"].append({"source": "workflow_discovery", "reason": DISCOVERY_GAP})
+    return evidence

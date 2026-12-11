@@ -40,7 +40,7 @@ O autoscale contínuo continua sendo determinístico e governado por RunnerOps; 
 
 ## Workflow adoption
 
-A skill `runnerops-workflow-adoption` usa a família pública `runnerctl workflow` para as quatro etapas separadas: discovery/audit, adoption com plano/fingerprint/consentimento, reconciliation read-only com evidence e intelligence com OperationalEvidence/review. O `runnerops-operator` compõe essa skill globalmente; não existem agentes por workflow ou heurísticas novas de autoscale.
+A skill `runnerops-workflow-adoption` usa a família pública `runnerctl workflow` para as quatro etapas separadas: discovery/audit, adoption com plano e fingerprint somente leitura, reconciliation com evidências e intelligence com OperationalEvidence/review. `workflow adopt --apply` está suspenso. Descoberta inconclusiva permanece visível nos comandos dependentes. O `runnerops-operator` compõe essa skill globalmente; não existem agentes por workflow ou heurísticas novas de autoscale.
 
 ## Instalação
 

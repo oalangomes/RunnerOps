@@ -37,6 +37,13 @@ The existing OperationalEvidence v1 limitation is still explicit:
 CI history is not persisted and historical capacity/utilization may be absent.
 Those gaps must appear in inconclusive signals, not be masked as zero.
 
+For local live mode (`.`), an inconclusive workflow discovery adds
+`local_workflow_discovery_inconclusive` to OperationalEvidence gaps. The
+result remains inconclusive even when queue/history collection succeeded, and
+replay preserves the gap. Without evidence linking the workflow structure to
+a run revision, `workflow_structure.status` is `unknown`. A complete
+operational result is scoped to the observed CI and autoscale evidence.
+
 Exit 0 means successful collection with no *unexplained* evidence failure;
 known structural gaps remain listed as UNKNOWN without converting a successful
 collection into a failure. 3 means bounded but

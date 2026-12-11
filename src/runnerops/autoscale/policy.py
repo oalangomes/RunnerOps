@@ -22,6 +22,7 @@ SNAPSHOT_FORMAT = "scheduler_env"
 MAX_SNAPSHOT_BYTES = 32768
 REPOSITORY_FIELD = "RUNNEROPS_CANONICAL_REPOSITORY"
 FINGERPRINT = r"sha256:[a-f0-9]{64}"
+INVOCATION_ID = r"(?!0{32})[a-f0-9]{32}"
 
 
 def _source(status, origin=None, *, version=None, diagnostic=None, **details):
@@ -194,6 +195,10 @@ def _observed_interval(timer):
     ))
 
 
+def _valid_invocation(value):
+    return isinstance(value, str) and re.fullmatch(INVOCATION_ID, value) is not None
+
+
 def _scheduler(repository):
     identity = scheduler.unit_identity(repository)
     timer, timer_gap = _unit(identity["timer"], "UnitFileState", "ActiveState", "TimersMonotonic")
@@ -205,7 +210,7 @@ def _scheduler(repository):
     elif timer.get("LoadState") == "not-found" or unit_state in ("disabled", "masked", "masked-runtime"):
         enabled = False
     invocation = service.get("InvocationID", "")
-    if not re.fullmatch(r"[a-f0-9]{32}", invocation) or invocation == "0" * 32:
+    if not _valid_invocation(invocation):
         invocation = None
     state = {
         **identity,
@@ -213,6 +218,9 @@ def _scheduler(repository):
         "active": _active(timer),
         "timer_interval_seconds": _observed_interval(timer),
         "timer_active_state": timer.get("ActiveState") if _active(timer) is not None else None,
+        "service_loaded": (
+            service["LoadState"] == "loaded" if service else None
+        ),
         "service_active_state": service.get("ActiveState") if _active(service) is not None else None,
         "service_invocation_id": invocation,
     }
@@ -225,24 +233,26 @@ def _scheduler(repository):
 def _effective(repository, state, *known_sources):
     origin = "scheduler_journal"
     invocation = state["service_invocation_id"]
-    if not invocation:
+    if not state["service_loaded"]:
         return _source("unknown", origin, diagnostic="SCHEDULER_INVOCATION_UNAVAILABLE")
     unit = state["service"]
+    invocation_filter = [f"_SYSTEMD_INVOCATION_ID={invocation}"] if invocation else []
     uid = str(os.geteuid())
     try:
         raw = capacity.command(
-            "journalctl", "--user", "--no-pager", "--output=json", "--lines=32",
+            "journalctl", "--user", "--boot", "--no-pager", "--output=json", "--lines=32",
             "--output-fields=MESSAGE,_UID,_SYSTEMD_USER_UNIT,_SYSTEMD_INVOCATION_ID",
-            f"_UID={uid}", f"_SYSTEMD_USER_UNIT={unit}", f"_SYSTEMD_INVOCATION_ID={invocation}",
+            f"_UID={uid}", f"_SYSTEMD_USER_UNIT={unit}", *invocation_filter,
         )
     except capacity.EvidenceError:
         return _source("unknown", origin, diagnostic="SCHEDULER_JOURNAL_UNAVAILABLE")
     for line in reversed(raw.splitlines()):
         try:
             row = json.loads(line)
-            if not isinstance(row, dict) or (
-                row.get("_UID"), row.get("_SYSTEMD_USER_UNIT"), row.get("_SYSTEMD_INVOCATION_ID")
-            ) != (uid, unit, invocation):
+            if not isinstance(row, dict) or (row.get("_UID"), row.get("_SYSTEMD_USER_UNIT")) != (uid, unit):
+                continue
+            journal_invocation = row.get("_SYSTEMD_INVOCATION_ID")
+            if not _valid_invocation(journal_invocation) or (invocation and journal_invocation != invocation):
                 continue
             result = json.loads(row.get("MESSAGE"))
             if not isinstance(result, dict) or result.get("kind") != "AutoscaleControllerResult":
@@ -267,7 +277,8 @@ def _effective(repository, state, *known_sources):
         )
         return _source(
             "observed", origin, version=SCHEMA_VERSION, fingerprint=fingerprint,
-            policy=policy, observed_at=observed_at, invocation_id=invocation,
+            policy=policy, observed_at=observed_at, invocation_id=journal_invocation,
+            invocation_source="systemd" if invocation else "last_result_in_boot",
         )
     return _source("unknown", origin, diagnostic="SCHEDULER_POLICY_NOT_OBSERVED")
 
@@ -347,7 +358,7 @@ def render(result):
     for name in ("desired", "persisted_snapshot", "shell_projection", "effective"):
         source = result[name]
         print(f"  {name}: {source['status']} ({source['origin'] or 'unknown'})")
-        for field in ("version", "observed_at", "invocation_id"):
+        for field in ("version", "observed_at", "invocation_id", "invocation_source"):
             if source.get(field) is not None:
                 print(f"    {field}={source[field]}")
         if source["fingerprint"]:

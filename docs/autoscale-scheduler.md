@@ -139,7 +139,7 @@ O resultado `AutoscalePolicyInspection` usa `schema_version: 1`:
 | `desired` | Reservado para uma fonte canônica de policy desejada por repo. Neste incremento, o RunnerOps ainda não possui essa fonte. |
 | `persisted_snapshot` | Última captura feita por `autoscale enable` no arquivo do scheduler. A leitura valida a identidade e os campos escritos pelo scheduler. Arquivos legados com campos ausentes são sinalizados sem presumir defaults. |
 | `shell_projection` | Policy normalizada do ambiente desta invocação, após a configuração geral e os overrides do chamador. As variáveis de um snapshot gerenciado são excluídas dessa projeção. |
-| `effective` | Fingerprint da policy de decisão avaliada na invocação identificada pelo systemd e corroborada pelo journal local. Valores normalizados só são exibidos se uma fonte inspecionada tiver o mesmo fingerprint. O timestamp indica quando essa invocação reportou a avaliação. |
+| `effective` | Fingerprint da policy de decisão avaliada na invocação identificada pelo systemd. Se o serviço já liberou o ID, o comando busca o último resultado da mesma unidade no journal do boot atual. Valores normalizados só são exibidos se uma fonte inspecionada tiver o mesmo fingerprint. O timestamp indica quando essa invocação reportou a avaliação. |
 | `scheduler` | Estado observado de habilitação e atividade do timer, atividade e identidade de execução do serviço e intervalo do timer quando o systemd o fornece em formato reconhecido. Estado indisponível usa `null`. |
 | `drift` | Relações `match`, `different` ou `unknown` para as evidências comparáveis. A comparação entre snapshot e shell inclui configurações de agendamento e auditoria. O fingerprint observado só comprova os inputs normalizados do planner naquele tick. |
 | `evidence_gaps` | Motivos estáveis para origens ausentes, identidade incerta, estado não comprovável ou cobertura parcial. |
@@ -148,7 +148,8 @@ O resultado `AutoscalePolicyInspection` usa `schema_version: 1`:
 captura em formato `scheduler_env` é reconhecida pelos campos emitidos pelo
 scheduler. A CLI reutiliza o fingerprint do planner, com prefixo `sha256:`.
 O journal fornece evidência histórica de uma invocação, mesmo se o timer estiver
-inativo no momento da leitura. Um tick ainda em andamento, um controller legado
+inativo no momento da leitura. O campo `invocation_source` informa se o ID
+veio do manager ou do último resultado do boot atribuído à unidade. Um tick ainda em andamento, um controller legado
 ou uma invocação cujo journal foi perdido podem deixar `effective` desconhecida.
 
 A saída usa código 0 quando a inspeção local está disponível, inclusive se não

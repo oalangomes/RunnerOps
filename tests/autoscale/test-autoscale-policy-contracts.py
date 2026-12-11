@@ -107,14 +107,14 @@ class PolicyContracts(unittest.TestCase):
             self.assertEqual(result["shell_projection"]["policy"]["label_scope"], [])
             self.assertEqual(result["drift"]["snapshot_vs_shell"], "different")
             self.assertEqual(result["effective"]["status"], "unknown")
-        self.command_mock.assert_not_called()
+        self.assertTrue(all(call.args[0] == "journalctl" for call in self.command_mock.call_args_list))
 
     def test_remote_metadata_only_for_unproven_explicit_repo(self):
         result = policy.show(OTHER)
         self.assertEqual(result["repository"], {"nameWithOwner": OTHER, "origin": "remote"})
         self.assertEqual(result["persisted_snapshot"]["status"], "absent")
-        self.assertEqual([call.args[:2] for call in self.command_mock.call_args_list],
-                         [("git", "remote"), ("gh", "repo")])
+        self.assertEqual([call.args[:2] for call in self.command_mock.call_args_list
+                          if call.args[0] != "journalctl"], [("git", "remote"), ("gh", "repo")])
 
     def test_mismatched_identity_and_partial_legacy_snapshot(self):
         self.write_snapshot(REPO, contents=scheduler._policy_contents(OTHER, 60))
@@ -187,6 +187,26 @@ class PolicyContracts(unittest.TestCase):
         result = policy.show(REPO)
         self.assertEqual(result["drift"]["effective_vs_snapshot"], "different")
         self.assertIsNone(result["effective"]["policy"])
+
+    def test_idle_service_recovers_last_attestation_from_its_journal(self):
+        self.write_snapshot(REPO)
+        persisted = policy.show(REPO)["persisted_snapshot"]
+        self.journal = "\n".join((
+            self.log_result(REPO, persisted["fingerprint"]),
+            self.log_result(OTHER, "sha256:" + "b" * 64, unit=scheduler.unit_identity(OTHER)["service"]),
+        ))
+        result = policy.show(REPO)
+        self.assertIsNone(result["scheduler"]["service_invocation_id"])
+        self.assertEqual(result["effective"]["invocation_id"], INVOCATION)
+        self.assertEqual(result["effective"]["invocation_source"], "last_result_in_boot")
+        self.assertEqual(result["effective"]["policy"], persisted["policy"])
+        self.assertFalse(result["scheduler"]["active"])
+
+        # A newer invocation known to the manager must never adopt the
+        # previous invocation's fingerprint when the new evidence is pending.
+        self.service.update(ActiveState="activating", InvocationID="c" * 32)
+        result = policy.show(REPO)
+        self.assertEqual(result["effective"]["status"], "unknown")
 
     def test_timer_interval_comes_from_systemd_even_with_invalid_shell(self):
         self.write_snapshot(REPO)

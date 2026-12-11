@@ -1,8 +1,4 @@
-"""Offline, read-only and conservative GitHub Actions workflow discovery.
-
-This is a bounded structural extractor, NOT a complete YAML parser. Unsupported
-representations remain unknown; downstream adoption refuses to modify them.
-"""
+"""Read-only structural evidence for GitHub Actions workflow routes."""
 import hashlib
 import json
 from pathlib import Path
@@ -11,8 +7,18 @@ import re
 SCHEMA_VERSION = 1
 MAX_WORKFLOWS = 100
 MAX_BYTES = 256 * 1024
-KEY = re.compile(r"^( *)([A-Za-z0-9_-]+):(?:[ \t]*(.*))?$")
-HOSTED = re.compile(r"^(ubuntu|windows|macos)-[A-Za-z0-9_.-]+$", re.I)
+LITERAL = re.compile(r"[A-Za-z0-9_.:/+-]+")
+JOB_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+EVENT = re.compile(r"[a-z][a-z_]+")
+# Recognize only known GitHub standard images. Custom labels can share a prefix.
+HOSTED = frozenset({
+    "ubuntu-latest", "ubuntu-slim", "ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04",
+    "ubuntu-22.04-arm", "ubuntu-24.04-arm", "ubuntu-26.04-arm",
+    "windows-latest", "windows-2022", "windows-2025", "windows-2025-vs2026",
+    "windows-11-arm", "windows-11-vs2026-arm",
+    "macos-latest", "macos-15", "macos-26", "xcode-27",
+    "macos-15-intel", "macos-26-intel",
+})
 EXTERNAL_EVENTS = frozenset({
     "pull_request", "pull_request_target", "workflow_run", "issue_comment",
     "repository_dispatch", "workflow_call", "discussion", "discussion_comment",
@@ -29,28 +35,75 @@ def canonical(value):
     return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
 
 
-def _item(value):
-    value = value.strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
-        return value[1:-1]
-    return value
+def _parse(source):
+    try:
+        import yaml
+    except ImportError as exc:
+        raise ValueError("YAML_PARSER_UNAVAILABLE") from exc
+
+    try:
+        # Compose only. BaseLoader preserves a scalar `on` and leaves mapping
+        # pairs intact, so duplicate keys cannot silently discard jobs.
+        document = yaml.compose(source, Loader=yaml.BaseLoader)
+    except (yaml.YAMLError, RecursionError) as exc:
+        raise ValueError("INVALID_OR_UNSUPPORTED_YAML") from exc
+
+    if document is None:
+        raise ValueError("EMPTY_YAML_DOCUMENT")
+
+    # Inspect the whole graph before extracting any route. Alias expansion,
+    # merge keys, and custom tags are outside this evidence contract.
+    pending = [document]
+    seen = set()
+    while pending:
+        node = pending.pop()
+        if id(node) in seen:
+            raise ValueError("UNSUPPORTED_YAML_ALIAS")
+        seen.add(id(node))
+        if node.id == "mapping" and node.tag == "tag:yaml.org,2002:map":
+            keys = set()
+            for key, value in node.value:
+                if key.id != "scalar" or key.tag != "tag:yaml.org,2002:str" or key.value == "<<":
+                    raise ValueError("UNSUPPORTED_YAML_KEY")
+                if key.value in keys:
+                    raise ValueError("DUPLICATE_YAML_KEY")
+                keys.add(key.value)
+                pending.extend((key, value))
+        elif node.id == "sequence" and node.tag == "tag:yaml.org,2002:seq":
+            pending.extend(node.value)
+        elif node.id != "scalar" or node.tag != "tag:yaml.org,2002:str":
+            raise ValueError("UNSUPPORTED_YAML_NODE")
+    return _mapping(document)
 
 
-def _sequence(value):
-    value = value.strip()
-    if "$" + "{{" in value or "!" in value or "&" in value or "*" in value:
+def _mapping(node):
+    if node is None or node.id != "mapping":
+        raise ValueError("YAML_MAPPING_REQUIRED")
+    return {key.value: value for key, value in node.value}
+
+
+def _literals(node):
+    if node is None:
         return None
-    if value.startswith("[") and value.endswith("]"):
-        content = value[1:-1].strip()
-        raw = [x.strip() for x in content.split(",")] if content else []
-    elif value.startswith("[") or value.endswith("]") or not value:
+    values = node.value if node.id == "sequence" else [node]
+    if any(value.id != "scalar" or not LITERAL.fullmatch(value.value) for value in values):
         return None
+    return [value.value for value in values]
+
+
+def _triggers(node):
+    if node is not None and node.id == "mapping":
+        triggers = _mapping(node)
+        if not all(value.id == "mapping" or (
+            value.id == "scalar" and value.value in ("", "~", "null", "Null", "NULL")
+        ) for value in triggers.values()):
+            return []
+        names = list(triggers)
     else:
-        raw = [value]
-    result = [_item(x) for x in raw]
-    if not result or any(not x or not re.fullmatch(r"[A-Za-z0-9_.:/+-]+", x) for x in result):
-        return None
-    return result
+        names = _literals(node) or []
+    if any(not EVENT.fullmatch(name) or name in ("true", "false", "null") for name in names):
+        return []
+    return sorted(set(names))
 
 
 def _diagnostic(code, path, job=None, level="warning"):
@@ -65,7 +118,8 @@ def _read_one(path, relative):
             raise ValueError("SYMLINK_OR_NOT_FILE")
         if path.stat().st_size > MAX_BYTES:
             raise ValueError("FILE_TOO_LARGE")
-        data = path.read_bytes()
+        with path.open("rb") as workflow_file:
+            data = workflow_file.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES:
             raise ValueError("FILE_TOO_LARGE")
         source = data.decode("utf-8")
@@ -76,91 +130,85 @@ def _read_one(path, relative):
         return out
 
     out["sha256"] = digest(data)
-    lines = source.splitlines(keepends=True)
-    scope = None
-    job = None
-    on_indent = None
-    events = []
-    saw_on = False
-    saw_jobs = False
-    for number, raw in enumerate(lines, 1):
-        line = raw.rstrip("\r\n")
-        if "\t" in line[:len(line) - len(line.lstrip())]:
-            out["diagnostics"].append(_diagnostic("TABS_IN_INDENT", relative, level="error"))
-            continue
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        match = KEY.match(line)
-        if not match:
-            continue
-        spaces, key, value = match.groups()
-        indent = len(spaces)
-        value = (value or "").strip()
-        if indent == 0:
-            job = None
-            scope = key
-            if key == "on":
-                saw_on = True
-                if value:
-                    seq = _sequence(value)
-                    if seq is None:
-                        out["diagnostics"].append(_diagnostic("UNSUPPORTED_TRIGGERS", relative, level="error"))
-                    else:
-                        events.extend(seq)
-                on_indent = 2
-            if key == "jobs":
-                saw_jobs = True
-            continue
-        if scope == "on" and indent == on_indent:
-            events.append(key)
-        if scope == "jobs":
-            if indent == 2:
-                job = {"id": key, "runner_kind": "unknown", "labels": [],
-                       "runs_on": None, "line": None, "needs": [], "reusable": False,
-                       "dynamic": False}
-                out["jobs"].append(job)
-            elif indent == 4 and job is not None:
-                if key == "runs-on":
-                    job["line"] = number
-                    job["runs_on"] = value
-                    labels = _sequence(value)
-                    if labels is None:
-                        job["dynamic"] = True
-                        out["diagnostics"].append(_diagnostic("DYNAMIC_OR_UNSUPPORTED_RUNS_ON", relative, job["id"], "error"))
-                    elif any(x.casefold() == "self-hosted" for x in labels):
-                        job["runner_kind"] = "self-hosted"
-                        job["labels"] = labels
-                    elif len(labels) == 1 and HOSTED.fullmatch(labels[0]):
-                        job["runner_kind"] = "hosted"
-                        job["labels"] = labels
-                    else:
-                        job["dynamic"] = True
-                        out["diagnostics"].append(_diagnostic("CUSTOM_OR_UNSUPPORTED_RUNS_ON", relative, job["id"], "error"))
-                if key == "needs":
-                    needed = _sequence(value)
-                    if needed is None:
-                        out["diagnostics"].append(_diagnostic("DYNAMIC_NEEDS", relative, job["id"], "error"))
-                    else:
-                        job["needs"] = needed
-                if key == "uses":
-                    job["reusable"] = True
-                if key in ("container", "services", "environment", "permissions", "strategy"):
-                    # Metadata retained without making a security assertion about values.
-                    job.setdefault("features", []).append(key)
+    try:
+        workflow = _parse(source)
+        jobs = _mapping(workflow.get("jobs"))
+    except ValueError as exc:
+        out["diagnostics"].append(_diagnostic(str(exc), relative, level="error"))
+        out["status"] = "inconclusive"
+        return out
 
-    out["triggers"] = sorted(set(events))
-    if not saw_on or not events:
+    events = _triggers(workflow.get("on"))
+    out["triggers"] = events
+    if not events:
         out["diagnostics"].append(_diagnostic("TRIGGERS_UNKNOWN", relative, level="error"))
-    if not saw_jobs or not out["jobs"]:
+    if not jobs:
         out["diagnostics"].append(_diagnostic("JOBS_UNKNOWN", relative, level="error"))
-    for job in out["jobs"]:
-        if job["runs_on"] is None and not job["reusable"]:
-            out["diagnostics"].append(_diagnostic("MISSING_RUNS_ON", relative, job["id"], "error"))
-        if job["runner_kind"] == "self-hosted" and EXTERNAL_EVENTS.intersection(events):
-            out["diagnostics"].append(_diagnostic("UNTRUSTED_EVENT_SELF_HOSTED", relative, job["id"], "error"))
-    if any(x["severity"] == "error" for x in out["diagnostics"]):
+
+    for job_id, node in jobs.items():
+        job, codes = _read_job(job_id, node, source, events)
+        out["jobs"].append(job)
+        out["diagnostics"].extend(_diagnostic(code, relative, job_id, "error") for code in codes)
+    if out["diagnostics"]:
         out["status"] = "inconclusive"
     return out
+
+
+def _read_job(job_id, node, source, events):
+    job = {"id": job_id, "runner_kind": "unknown", "labels": [], "runs_on": None,
+           "line": None, "needs": [], "reusable": False, "dynamic": False}
+    if not JOB_ID.fullmatch(job_id) or node.id != "mapping":
+        return job, ["UNSUPPORTED_JOB_DEFINITION"]
+
+    fields = _mapping(node)
+    codes = []
+    if "needs" in fields:
+        needed = _literals(fields["needs"])
+        if needed is None or any(not JOB_ID.fullmatch(name) for name in needed):
+            codes.append("DYNAMIC_NEEDS")
+        else:
+            job["needs"] = needed
+    features = [key for key in fields if key in ("container", "services", "environment", "permissions", "strategy")]
+    if features:
+        job["features"] = features
+    strategy = fields.get("strategy")
+    if strategy is not None and (strategy.id != "mapping" or "matrix" in _mapping(strategy)):
+        codes.append("MATRIX_OR_DYNAMIC_STRATEGY_NOT_EXPANDED")
+
+    if "uses" in fields:
+        job["reusable"] = True
+        reference = fields["uses"]
+        if reference.id == "scalar":
+            job["uses"] = reference.value
+        return job, codes + ["REUSABLE_WORKFLOW_ROUTE_UNKNOWN"]
+
+    runs_on = fields.get("runs-on")
+    if runs_on is None:
+        return job, codes + ["MISSING_RUNS_ON"]
+    job["line"] = runs_on.start_mark.line + 1
+    job["runs_on"] = source[runs_on.start_mark.index:runs_on.end_mark.index].strip()
+    if runs_on.id == "mapping":
+        route = _mapping(runs_on)
+        job["labels"] = _literals(route.get("labels")) or []
+        group = route.get("group")
+        if group is not None and group.id == "scalar" and "${{" not in group.value:
+            job["group"] = group.value
+        return job, codes + ["RUNNER_MAPPING_ROUTE_UNKNOWN"]
+
+    labels = _literals(runs_on)
+    if not labels:
+        job["dynamic"] = True
+        return job, codes + ["DYNAMIC_OR_UNSUPPORTED_RUNS_ON"]
+    if any(label.casefold() == "self-hosted" for label in labels):
+        job.update(runner_kind="self-hosted", labels=labels)
+        if EXTERNAL_EVENTS.intersection(events):
+            codes.append("UNTRUSTED_EVENT_SELF_HOSTED")
+    elif len(labels) == 1 and labels[0].casefold() in HOSTED:
+        job.update(runner_kind="hosted", labels=labels)
+    else:
+        job.update(dynamic=True, labels=labels)
+        codes.append("CUSTOM_OR_UNSUPPORTED_RUNS_ON")
+    return job, codes
 
 
 def discover(root):
@@ -175,7 +223,7 @@ def discover(root):
         files = sorted(
             [p for p in directory.iterdir() if p.suffix.lower() in (".yml", ".yaml")],
             key=lambda p: p.name,
-        ) if directory.is_dir() and not directory.is_symlink() else []
+        ) if directory.is_dir() and not (directory.is_symlink() or directory.parent.is_symlink()) else []
     if len(files) > MAX_WORKFLOWS:
         raise ValueError("WORKFLOW_LIMIT_EXCEEDED")
     if not files:

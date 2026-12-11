@@ -77,8 +77,8 @@ Capacity and autoscale:
 
 Workflows:
   runnerctl workflow discover [PATH] [--json]
-  runnerctl workflow adopt [PATH] --profile hosted|local-first|hybrid|hybrid --plan [--json]
-  runnerctl workflow adopt [PATH] --profile hosted|local-first|hybrid --apply --expect-fingerprint SHA --yes [--json]
+  runnerctl workflow adopt [PATH] --profile hosted|local-first|hybrid --plan [--json]
+  runnerctl workflow adopt ... --apply  (temporariamente suspenso)
   runnerctl workflow reconcile [PATH] [--policy-evidence FILE --repository owner/repo] [--json]
   runnerctl workflow intelligence [owner/repo|.] --since DURATION [--json]
   runnerctl workflow intelligence --evidence FILE [--jobs-evidence FILE] [--provider ollama|litellm --model MODEL] [--allow-remote] [--json]
@@ -297,13 +297,13 @@ EOF
 Uso:
   runnerctl workflow discover [PATH] --json
   runnerctl workflow adopt [PATH] --profile hosted|local-first|hybrid --plan --json
-  runnerctl workflow adopt [PATH] --profile hosted|local-first|hybrid --apply --expect-fingerprint SHA --yes --json
+  runnerctl workflow adopt ... --apply  (temporariamente suspenso)
   runnerctl workflow reconcile [PATH] [--policy-evidence FILE --repository owner/repo] --json
   runnerctl workflow intelligence [owner/repo|.] --since 24h --json
   runnerctl workflow intelligence --evidence FILE [--jobs-evidence FILE] --provider ollama --model MODEL --json
 
-Discovery e reconciliation são somente leitura; adopt somente altera YAMLs literais
-com confirmação e fingerprint de um plano imutável. Intelligence aproveita o
+Discovery, adopt --plan e reconciliation são somente leitura.
+Intelligence aproveita o
 OperationalEvidence existente e review AI opt-in sem autoridade de lifecycle.
 Consulte docs/workflow-*.md para contratos, limitações e segurança.
 EOF

@@ -44,6 +44,23 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(actual["jobs"][0]["status"], "compatible")
         self.assertEqual(actual["jobs"][0]["policy_paths"], ["local_provision"])
 
+    def test_incomplete_discovery_cannot_certify_policy_alignment(self):
+        workflow = self.dir / "ci.yml"
+        workflow.write_text(
+            'on: push\njobs:\n  ci: {runs-on: [self-hosted, linux]}\n'
+            '  "matrix":\n    strategy: {matrix: {os: [linux]}}\n'
+            '    runs-on: [self-hosted, linux]\n',
+            encoding="utf-8",
+        )
+        p = self.policy(["self-hosted", "linux"], ["self-hosted", "linux"])
+        result = reconcile(self.root, p, repository="example/ci")
+        self.assertEqual(result["status"], "inconclusive")
+        self.assertEqual(result["audit_status"], "inconclusive")
+        by_job = {job["job"]: job for job in result["jobs"]}
+        self.assertEqual(by_job["ci"]["status"], "compatible")
+        self.assertEqual(by_job["matrix"]["status"], "unknown")
+        self.assertEqual(result["audit_diagnostics"][0]["job"], "matrix")
+
     def test_scope_mismatch_blocks(self):
         p = self.policy(["self-hosted", "GPU"], ["self-hosted", "linux", "local-runner"])
         actual = reconcile(self.root, p, repository="example/ci")

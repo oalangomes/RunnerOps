@@ -89,7 +89,13 @@ Packages, CI and skills:
   runnerctl package ensure [--version VERSION|latest] [--arch auto|x64|arm64]
   runnerctl ci watch [owner/repo|.] [--sha SHA | --pr NUMERO] [--json] [--timeout SEGUNDOS] [--interval SEGUNDOS]
   runnerctl skills list
-  runnerctl skills install [codex|copilot|claude|agents|all]
+  runnerctl skills plan [codex|copilot|claude|agents|all] [--scope user|project]
+                        [--project-dir PATH] [--skill NAME] [--remove] [--json]
+  runnerctl skills install [codex|copilot|claude|agents|all] [--scope user|project]
+                           [--project-dir PATH] [--skill NAME] [--dry-run | --expect SHA256]
+  runnerctl skills adopt <codex|copilot|claude|agents> --skill NAME --destination PATH --expect SHA256
+  runnerctl skills remove <tool> --skill NAME --expect SHA256
+  runnerctl skills recover <codex|copilot|claude|agents> [--scope user|project] [--project-dir PATH]
 
 Platform:
   runnerctl platform-home
@@ -419,7 +425,13 @@ EOF
       cat <<'EOF'
 Uso:
   runnerctl skills list
-  runnerctl skills install [codex|copilot|claude|agents|all]
+  runnerctl skills plan [codex|copilot|claude|agents|all] [--scope user|project]
+                        [--project-dir PATH] [--skill NAME] [--remove] [--json]
+  runnerctl skills install [codex|copilot|claude|agents|all] [--scope user|project]
+                           [--project-dir PATH] [--skill NAME] [--dry-run | --expect SHA256]
+  runnerctl skills adopt <codex|copilot|claude|agents> --skill NAME --destination PATH --expect SHA256
+  runnerctl skills remove <tool> --skill NAME --expect SHA256
+  runnerctl skills recover <codex|copilot|claude|agents> [--scope user|project] [--project-dir PATH]
 EOF
       ;;
     *)
@@ -523,6 +535,38 @@ if [[ "${1:-}" == version ]]; then
     exit 0
   fi
   die "consulte runnerctl help version"
+fi
+
+# Skills distribution depends only on the selected platform and caller's paths.
+if [[ "${1:-}" == skills ]]; then
+  shift
+  skills_command="${1:-list}"
+  if (($#)); then shift; fi
+  skills_tool=()
+  case "$skills_command" in
+    list) skills_mode=(--list) ;;
+    plan) skills_mode=(--plan) ;;
+    install) skills_mode=() ;;
+    adopt) skills_mode=(--adopt) ;;
+    remove) skills_mode=(--remove) ;;
+    recover) skills_mode=(--recover) ;;
+    -h|--help|help) command_help skills; exit 0 ;;
+    *) die "skills aceita list, plan, install, adopt, remove ou recover" ;;
+  esac
+  if [[ "$skills_command" != list && -n "${1:-}" && "$1" != -* ]]; then
+    skills_tool=(--tool "$1")
+    shift
+  fi
+  skills_platform="$(resolve_platform_home)"
+  # A wrapper can select an older checkout. Its install helper may replace
+  # unowned content, so mutation requires the managed distribution boundary.
+  case "$skills_command" in
+    install|adopt|remove|recover)
+      [[ -f "$skills_platform/scripts/setup/agent_skills_ownership.py" ]] ||
+        die "a plataforma selecionada não oferece distribuição gerenciada de skills"
+      ;;
+  esac
+  exec "$skills_platform/scripts/setup/install-agent-skills.sh" "${skills_mode[@]}" "${skills_tool[@]}" "$@"
 fi
 
 PLATFORM_HOME="$(resolve_platform_home)"
@@ -1878,22 +1922,6 @@ case "$cmd" in
     ;;
   ephemeral)
     ephemeral_command "$@"
-    ;;
-  skills)
-    sub="${1:-list}"
-    shift || true
-    case "$sub" in
-      list)
-        exec "$SETUP_ROOT/install-agent-skills.sh" --list
-        ;;
-      install)
-        tool="${1:-all}"
-        exec "$SETUP_ROOT/install-agent-skills.sh" --tool "$tool"
-        ;;
-      *)
-        die "skills aceita list ou install"
-        ;;
-    esac
     ;;
   completion)
     completion_command "$@"

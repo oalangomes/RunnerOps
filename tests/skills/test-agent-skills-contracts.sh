@@ -132,6 +132,13 @@ require_text "$MATRIX" 'runnerops-workflow-adoption' "matriz deve registrar a qu
 require_text "$MATRIX" 'YAML_PARSER_UNAVAILABLE' "matriz deve preservar evidência de descoberta sem PyYAML"
 require_text "$MATRIX" 'ADOPTION_APPLY_SUSPENDED' "matriz deve refletir a suspensão do apply"
 require_text "$ROOT/skills/README.md" '../docs/capabilities.md' "catálogo deve apontar para a matriz"
+require_text "$ROOT/skills/README.md" 'runnerctl skills plan codex --json' "catálogo deve ensinar o plano público"
+require_text "$ROOT/skills/README.md" 'runnerctl skills adopt' "catálogo deve ensinar adoção explícita"
+require_text "$ROOT/skills/README.md" 'runnerctl skills recover' "catálogo deve ensinar recuperação"
+require_text "$ROOT/skills/README.md" 'explicitamente para instalar no destino genérico' "catálogo deve indicar a seleção explícita do alvo genérico"
+require_text "$OPERATOR" 'UNKNOWN ownership' "operator deve preservar ownership sem prova"
+require_text "$OPERATOR" 'RECOVERY_REQUIRED' "operator deve encaminhar journal pendente à recuperação"
+require_text "$MANAGE" 'reviewed-fingerprint' "skill de gestão deve vincular a escrita ao plano revisado"
 for skill in "$PRE" "$MANAGE" "$PERF"; do
   require_text "$skill" 'runnerctl report . --since 24h --json' "diagnóstico transversal deve usar evidências limitadas"
 done
@@ -162,7 +169,7 @@ mkdir -p "$skill_home/.codex/agents" "$operator_home/.codex/agents" "$plain_home
 # A copied installer must discover a new canonical skill without a code change.
 fixture_root="$tmp_home/fixture-repo"
 mkdir -p "$fixture_root/scripts/setup" "$fixture_root/skills/runnerops-extra-contract" "$fixture_root/agents/runnerops-operator"
-cp "$ROOT/scripts/setup/install-agent-skills.sh" "$fixture_root/scripts/setup/"
+cp "$ROOT/scripts/setup/"{install-agent-skills.sh,agent-skills-distribution.py,agent_skills_ownership.py} "$fixture_root/scripts/setup/"
 cp "$OPERATOR" "$fixture_root/agents/runnerops-operator/AGENT.md"
 cat > "$fixture_root/skills/runnerops-extra-contract/SKILL.md" <<'EOF'
 ---
@@ -198,9 +205,14 @@ require_text "$tmp_home/invalid.out" "skill/agent invalido: nome-inexistente" "t
 pass "Target inválido rejeitado antes de qualquer side effect"
 
 printf '%s\n' legacy > "$tmp_home/.agents/skills/manage-local-github-runners/marker"
-HOME="$tmp_home" "$ROOT/scripts/setup/install-agent-skills.sh" --tool agents --skill runnerops-manage-runners >/dev/null
-[[ ! -e "$tmp_home/.agents/skills/manage-local-github-runners" ]] || fail "installer deve remover nome legado correspondente"
-[[ -f "$tmp_home/.agents/skills/runnerops-manage-runners/SKILL.md" ]] || fail "installer deve instalar nome canônico novo"
+legacy_status=0
+HOME="$tmp_home" "$ROOT/scripts/setup/install-agent-skills.sh" --tool agents --skill runnerops-manage-runners >"$tmp_home/legacy.out" || legacy_status=$?
+[[ "$legacy_status" == 3 ]] || fail "nome legado sem ownership deve bloquear a reconciliação"
+require_text "$tmp_home/legacy.out" "LEGACY_PATH_OCCUPIED" "colisão legada deve ter diagnóstico explícito"
+[[ -f "$tmp_home/.agents/skills/manage-local-github-runners/marker" ]] || fail "installer deve preservar nome legado sem ownership"
+[[ ! -e "$tmp_home/.agents/skills/runnerops-manage-runners" ]] || fail "colisão não deve instalar nome duplicado"
+# Move the fixture's own external directory out of the discovery root for later clean installs.
+mv "$tmp_home/.agents/skills/manage-local-github-runners" "$tmp_home/preserved-alias"
 
 for tool in codex copilot claude agents; do
   case "$tool" in

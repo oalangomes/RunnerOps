@@ -382,10 +382,16 @@ For a known PR, prefer `--pr <number>` so the watcher resolves the current serve
 
 ```bash
 runnerctl skills list
-runnerctl skills install codex
-runnerctl skills install copilot
-runnerctl skills install claude
+runnerctl skills plan codex --json
+runnerctl skills install codex --skill runnerops-manage-runners --expect <reviewed-fingerprint>
 ```
+
+Use the planned scope for any approved installation. Preserve UNKNOWN
+ownership and local edits. For a reviewed legacy artifact, obtain explicit
+approval for its exact destination and follow the adoption procedure. Replan
+before updating any adopted content. Use `runnerctl skills recover` for a
+pending journal in the same provider and scope. The [distribution contract](https://github.com/oalangomes/RunnerOps/blob/master/docs/skills-distribution.md)
+covers migration, backups, and client discovery.
 
 ## Reporting
 

@@ -34,8 +34,8 @@ class SchedulerError(Exception):
         super().__init__(code)
 
 
-def _integer_env(name, default, minimum, maximum):
-    raw = os.environ.get(name, str(default)).strip()
+def _integer_env(name, default, minimum, maximum, *, env):
+    raw = env.get(name, str(default)).strip()
     try:
         value = int(raw)
     except ValueError:
@@ -45,11 +45,12 @@ def _integer_env(name, default, minimum, maximum):
     return value
 
 
-def interval_seconds():
+def interval_seconds(env=None):
+    env = os.environ if env is None else env
     interval = _integer_env(
-        "RUNNER_AUTOSCALE_INTERVAL_SECONDS", DEFAULT_INTERVAL_SECONDS, 1, MAX_INTERVAL_SECONDS
+        "RUNNER_AUTOSCALE_INTERVAL_SECONDS", DEFAULT_INTERVAL_SECONDS, 1, MAX_INTERVAL_SECONDS, env=env
     )
-    gap = _integer_env("RUNNER_AUTOSCALE_QUEUE_GAP_SECONDS", 300, 1, 86400)
+    gap = _integer_env("RUNNER_AUTOSCALE_QUEUE_GAP_SECONDS", 300, 1, 86400, env=env)
     if interval >= gap:
         raise SchedulerError("INTERVAL_MUST_BE_BELOW_QUEUE_GAP")
     return interval
@@ -113,14 +114,14 @@ def policy_path(repository):
     return _state_root() / "autoscale-scheduler" / (identity["service"] + ".env")
 
 
-def _policy_environment(repository, interval):
+def _policy_environment(repository, interval, env=None):
     """Capture one normalized scheduler policy that survives later config changes."""
 
     try:
         from .store import Settings
 
-        policy = load_policy()
-        settings = Settings.from_env()
+        policy = load_policy(env)
+        settings = Settings.from_env(env)
     except (ImportError, PolicyError, AuditError):
         raise SchedulerError("INVALID_AUTOSCALE_POLICY") from None
     provision = policy["local_provision"]
@@ -258,6 +259,16 @@ def _systemctl(*args):
     return result.stdout
 
 
+def unit_properties(unit, *properties):
+    output = _systemctl("show", unit, "--property=" + ",".join(properties), "--no-pager")
+    values = {}
+    for line in output.splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            values[key] = values[key] + "\n" + value if key in values else value
+    return values
+
+
 def _write_if_changed(path, content):
     if path.exists() and path.read_text(encoding="utf-8") == content:
         return False
@@ -284,18 +295,14 @@ def scheduler_state(repository, *, strict=False):
             raise
         return state
     try:
-        output = _systemctl(
-            "show",
-            identity["timer"],
-            "--property=UnitFileState,ActiveState,NextElapseUSecRealtime",
-            "--no-pager",
+        properties = unit_properties(
+            identity["timer"], "UnitFileState", "ActiveState", "NextElapseUSecRealtime"
         )
     except SchedulerError as exc:
         state["error"] = exc.code
         if strict:
             raise
         return state
-    properties = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
     state["enabled"] = properties.get("UnitFileState") in ("enabled", "enabled-runtime")
     state["active"] = properties.get("ActiveState") == "active"
     next_run = properties.get("NextElapseUSecRealtime")

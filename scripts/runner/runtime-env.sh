@@ -22,6 +22,10 @@ done < <(compgen -v RUNNER_AUTOSCALE_ || true)
 # Preserve the scheduler-provided policy pointer across general config loading.
 # config.env must never redirect or disable the managed policy snapshot.
 RUNNEROPS_SCHEDULED_POLICY_FILE="${RUNNEROPS_AUTOSCALE_POLICY_FILE:-}"
+# Policy inspection parses the repo's snapshot as data and projects this shell.
+if [[ "${1:-} ${2:-}" == "autoscale policy" ]]; then
+  RUNNEROPS_SCHEDULED_POLICY_FILE=""
+fi
 
 if [[ -z "${ACTIONS_RUNNERS_ENV:-}" ]]; then
   if [[ -f "$RUNNER_CONFIG_HOME/config.env" ]]; then

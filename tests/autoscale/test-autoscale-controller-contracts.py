@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Focused contracts for governed START_LOCAL autoscale mutation."""
 
+import json
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
+from runnerops.autoscale.contracts import AuditError, MAX_PLANNER_QUEUE_ROWS, timestamp
 from runnerops.autoscale.controller import (  # noqa: E402
     ControllerError,
     controller_lock,
@@ -96,6 +98,8 @@ class ControllerContracts(unittest.TestCase):
         observed_at=None,
         queued=True,
         registration_ids=None,
+        job_count=1,
+        wide_labels=False,
     ):
         observed_at = observed_at or self.now
         registration_ids = registration_ids or {}
@@ -109,20 +113,25 @@ class ControllerContracts(unittest.TestCase):
         }
         jobs = []
         if queued:
-            jobs.append({
-                "job_id": 101,
+            required_labels = ["self-hosted", "Linux", "X64", "runnerops"]
+            if wide_labels:
+                required_labels.extend(f"label-{index:02}-" + "x" * 50 for index in range(28))
+                for runner in runners:
+                    runner["github"]["labels"] = required_labels
+            jobs = [{
+                "job_id": 101 + index,
                 "run_id": 201,
                 "run_attempt": 1,
                 "status": "queued",
                 "created_at": self.job_created_at.isoformat(),
                 "queue_age_seconds": int((observed_at - self.job_created_at).total_seconds()),
                 "queue_age_source": "job.created_at",
-                "required_labels": ["self-hosted", "Linux", "X64", "runnerops"],
+                "required_labels": required_labels,
                 "capacity_status": category,
                 "matching_capacity": counts.copy(),
                 "matching_runner_ids": [runner["registration_id"] for runner in runners],
                 "matching_local_runner_names": list(names),
-            })
+            } for index in range(job_count)]
         return {
             "schema_version": 1,
             "kind": "CapacitySnapshot",
@@ -189,7 +198,7 @@ class ControllerContracts(unittest.TestCase):
         return run_once(
             ".",
             enabled=True,
-            snapshot_fn=self.snapshot_sequence(snapshots),
+            snapshot_fn=kwargs.pop("snapshot_fn", self.snapshot_sequence(snapshots)),
             policy_loader=kwargs.pop("policy_loader", lambda: self.policy()),
             host_collector=lambda _policy: {
                 "status": "complete",
@@ -259,6 +268,81 @@ class ControllerContracts(unittest.TestCase):
         self.assertEqual(result["action_state"], "succeeded")
         self.assertEqual(observed["states"], ["planned", "started"])
         self.assertEqual(observed["target"], "runner-a")
+
+    def test_supported_backlogs_persist_all_evidence_and_revalidate_under_real_lock(self):
+        cases = [(40, False), (100, False), (101, False), (220, False),
+                 (500, False), (MAX_PLANNER_QUEUE_ROWS, False), (40, True)]
+        for count, wide in cases:
+            with self.subTest(count=count, wide=wide):
+                self.db = self.base / f"state-{count}-{wide}" / "autoscale.db"
+                self.start_calls.clear()
+                self.seed_queue(job_count=count, wide_labels=wide)
+                initial = self.snapshot(job_count=count, wide_labels=wide)
+                self.now += timedelta(seconds=1)
+                fresh = self.snapshot(job_count=count, wide_labels=wide)
+                observations = []
+                in_lock = False
+
+                @contextmanager
+                def lock():
+                    nonlocal in_lock
+                    with controller_lock(self.db.parent / "controller.lock"):
+                        in_lock = True
+                        try:
+                            yield
+                        finally:
+                            in_lock = False
+
+                def snapshot_fn(_):
+                    observations.append(in_lock)
+                    return fresh if in_lock else initial
+
+                def inspect_before_start(target):
+                    self.assertTrue(in_lock)
+                    with self.store_factory() as store:
+                        history = store.history()["decisions"]
+                        self.assertEqual(len(history), 1)
+                        explanation = store.explain(history[0]["decision_id"])
+                    evidence = explanation["decision"]["evidence"]
+                    self.assertEqual(evidence["observed_at"], timestamp(initial["observed_at"]))
+                    self.assertEqual(evidence["queued_job_count"], count)
+                    self.assertEqual({item["job_id"] for item in evidence["queue"]}, set(range(101, 101 + count)))
+                    self.assertEqual([event["state"] for event in explanation["actions"][0]["events"]],
+                                     ["planned", "started"])
+                    if wide:
+                        self.assertGreater(len(json.dumps(explanation["decision"], separators=(",", ":")).encode()), 32768)
+                    return self.start(target)
+
+                result, code = self.run_controller(snapshot_fn=snapshot_fn, lock_factory=lock, start_fn=inspect_before_start)
+                self.assertEqual((result["decision"], result["action_state"], code), ("START_LOCAL", "succeeded", 0))
+                self.assertEqual(observations, [False, True])
+                self.assertEqual(self.start_calls, ["runner-a"])
+
+    def test_large_decision_cannot_act_if_evidence_is_lost_before_revalidation(self):
+        self.seed_queue(job_count=220)
+        initial = self.snapshot(job_count=220)
+        self.now += timedelta(seconds=1)
+        fresh = self.snapshot(job_count=220)
+
+        @contextmanager
+        def lock():
+            with controller_lock(self.db.parent / "controller.lock"):
+                with self.store_factory() as store:
+                    store.connection.execute("DELETE FROM decision_queue_evidence WHERE position=219")
+                yield
+
+        with self.assertRaises(AuditError) as raised:
+            self.run_controller([initial, fresh], lock_factory=lock)
+        self.assertEqual(raised.exception.code, "store_corrupt")
+        self.assertEqual(self.start_calls, [])
+        with self.store_factory() as store:
+            self.assertEqual(store.connection.execute("SELECT COUNT(*) FROM actions").fetchone()[0], 0)
+
+    def test_above_existing_planner_bound_remains_inconclusive(self):
+        with self.assertRaises(AuditError) as raised:
+            self.run_controller([self.snapshot(job_count=MAX_PLANNER_QUEUE_ROWS + 1)])
+        self.assertEqual(raised.exception.code, "planner_evidence_too_large")
+        self.assertEqual(self.start_calls, [])
 
     def test_shared_capacity_starts_only_one_exact_deterministic_runner(self):
         self.seed_queue(names=("runner-z", "runner-a"))

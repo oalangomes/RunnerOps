@@ -225,7 +225,7 @@ class PressureEvidenceContracts(unittest.TestCase):
             self.assertEqual(row["last_unknown_seconds"], 40)
             self.assertEqual(row["resume_count"], 1)
 
-    def test_schema_v1_is_migrated_in_place_to_v2(self):
+    def test_schema_v1_is_migrated_in_place_through_pressure_schema(self):
         legacy = self.root / "legacy.db"
         connection = sqlite3.connect(legacy)
         try:
@@ -247,16 +247,15 @@ class PressureEvidenceContracts(unittest.TestCase):
             clock=lambda: self.now,
             settings=self.settings,
         ) as store:
-            self.assertEqual(store.connection.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(store.connection.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
             self.assertEqual(
                 [row[0] for row in store.connection.execute(
                     "SELECT version FROM schema_migrations ORDER BY version"
                 )],
-                [1, 2],
+                list(range(1, SCHEMA_VERSION + 1)),
             )
             store.connection.execute("SELECT * FROM pressure_qualifications LIMIT 0")
             store.connection.execute("SELECT * FROM pressure_segments LIMIT 0")
-        self.assertEqual(SCHEMA_VERSION, 2)
 
 
 if __name__ == "__main__":

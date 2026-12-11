@@ -45,6 +45,8 @@ Após `start` ou `restart` explícito, a skill exige `status` + `health`. Após 
 
 O autoscale contínuo continua sendo determinístico e governado por RunnerOps; a skill não substitui decisões do planner por “ligar tudo”. Com policy explícita e limites, o planner pode escolher `CREATE_EPHEMERAL` e o controller reconcilia a identidade exata pelo lifecycle one-job existente. `ephemeral create` continua disponível como primitive explícito, mas a skill não o escolhe por conta própria diante de fila.
 
+Para investigar uma decisão persistida, use `runnerctl autoscale explain --decision <decision-id> --json`. O comando recupera a evidência da decisão original enquanto ela estiver retida. Falha de integridade ou de persistência bloqueia ação. [Audit store](../docs/autoscale-audit-store.md)
+
 ## Workflow adoption
 
 A skill `runnerops-workflow-adoption` usa a família pública `runnerctl workflow` para as quatro etapas separadas: discovery/audit, adoption com plano e fingerprint somente leitura, reconciliation com evidências e intelligence com OperationalEvidence/review. `workflow adopt --apply` está suspenso. Descoberta inconclusiva permanece visível nos comandos dependentes. O `runnerops-operator` compõe essa skill globalmente; não existem agentes por workflow ou heurísticas novas de autoscale.

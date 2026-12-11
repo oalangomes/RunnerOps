@@ -41,12 +41,12 @@ Relative state roots, unsafe permissions, and state paths resolving inside the R
 
 Read-only consumers open the database with SQLite `mode=ro` and `query_only=ON`. They never create directories, initialize schema, prune records, repair corruption, or migrate schema.
 
-## Schema v2
+## Schema v3
 
 The current store format is:
 
 ```text
-PRAGMA user_version = 2
+PRAGMA user_version = 3
 ```
 
 A RunnerOps `application_id` plus `schema_migrations` identifies the database and migration history.
@@ -56,11 +56,10 @@ Migrations are explicit:
 ```text
 v0 → v1  core audit store
 v1 → v2  durable aggregate pressure evidence
+v2 → v3  immutable queue evidence by decision
 ```
 
-The migration to v2 is performed transactionally by a writable `AuditStore`. Existing v1 queue episodes, decisions, actions, and action events are preserved.
-
-Read-only commands deliberately do **not** migrate an existing v1 database. Schema mutation belongs to the writer boundary. Once a legitimate autoscale writer opens the store, migration happens before new evidence is accepted.
+A writable `AuditStore` applies migrations transactionally before accepting new evidence. Existing queue episodes, inline decisions, actions and action events retain their rows. Read-only consumers can read v2 or v3. A v1 store requires the writer migration path. A binary that supports up to v2 rejects a migrated v3 store. Use an audit database compatible with the selected revision during a rollback.
 
 Newer or foreign schemas, failed integrity checks, and incomplete migration receipts fail closed.
 
@@ -73,7 +72,8 @@ Newer or foreign schemas, failed integrity checks, and incomplete migration rece
 | `queue_observations` | Strict exact-job queue episodes |
 | `pressure_qualifications` | Durable aggregate pressure state per repository + exact normalized capability scope |
 | `pressure_segments` | Explicitly observed time segments that contribute to aggregate proved pressure |
-| `decisions` | Validated deterministic decision records |
+| `decisions` | Validated deterministic decision headers and queue evidence manifest |
+| `decision_queue_evidence` | Ordered, immutable queue evidence owned by one decision |
 | `actions` | Current governed action state |
 | `action_events` | Immutable per-state action receipts |
 
@@ -258,6 +258,23 @@ BLOCKED
 INCONCLUSIVE
 ```
 
+A governed decision keeps up to the existing planner bound of 1,000 exact queue
+items. The decision header carries the count and SHA-256 digest of the ordered
+canonical evidence. Every projected queue item is persisted in its own bounded
+row in the same transaction as the header. The existing 32 KiB limit still
+applies to each serialized payload. This permits a complete logical decision
+larger than 32 KiB, including decisions with fewer than 100 jobs and wide labels.
+
+The observation tables still feed the planner. Their episodes evolve over
+successive collections and expire independently. The decision evidence is a
+frozen projection of those inputs at decision time. Readers verify count,
+ordering, digest and decision identity before reconstructing the existing
+Decision v1 representation. The controller records the complete decision
+before locking and verifies it when writing planned and started action receipts.
+Fresh capacity collection and policy revalidation still happen under the
+controller lock. Missing or inconsistent evidence blocks action and replay
+with `store_corrupt`.
+
 Decision replay is idempotent. A conflicting payload under the same decision ID fails with `idempotency_conflict`.
 
 For `CREATE_EPHEMERAL`, the bounded decision projection includes the selected
@@ -317,7 +334,11 @@ Queue episodes expire by last observed time. Aggregate pressure qualifications a
 
 Pending `planned`/`started` actions are protected from automatic deletion. If protected state exhausts a configured bound, the writer fails with `retention_capacity_exhausted` instead of silently deleting evidence.
 
-The database has a 64 MiB page limit. Payloads and labels are also bounded.
+Decision queue evidence shares its parent decision's retention and is removed
+by cascade when the decision expires. A pending action keeps its evidence
+even after the operational queue episode expires. The database keeps its
+64 MiB page limit. A full store fails closed with `store_full` and rolls back
+the incomplete write. Large evidence consumes that existing storage budget.
 
 ## Security model
 

@@ -89,6 +89,8 @@ require_text "$MANAGE" 'not the default' "skill de gestão deve tratar ensure co
 require_text "$MANAGE" "runnerctl ephemeral create ." "skill de gestão deve conhecer lifecycle ephemeral explícito"
 require_text "$MANAGE" 'Only the planner selects `CREATE_EPHEMERAL`' "skill de gestão deve preservar autoridade do planner"
 require_text "$MANAGE" 'RUNNER_AUTOSCALE_LOCAL_EPHEMERAL_ENABLED=true' "skill de gestão deve documentar opt-in ephemeral"
+require_text "$MANAGE" 'immutable queue evidence from its own observation' "skill deve preservar evidência original da decisão"
+require_text "$MANAGE" 'audit persistence or integrity failures as inconclusive' "skill deve respeitar bloqueio de auditoria"
 require_text "$MANAGE" "runnerctl platform-authorize" "skill de gestão deve exigir gate humano para autorizar runtime"
 require_text "$MANAGE" "runnerctl init" "skill de gestão deve documentar bootstrap do host"
 require_text "$MANAGE" "runnerctl platform-doctor" "skill de gestão deve validar doctor do host"

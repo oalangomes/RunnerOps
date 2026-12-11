@@ -18,6 +18,9 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from runnerops.autoscale.contracts import (  # noqa: E402 - standalone test entrypoint
     AuditError,
+    MAX_PLANNER_QUEUE_ROWS,
+    decision_record,
+    encode,
     timestamp,
 )
 from runnerops.autoscale.store import (  # noqa: E402
@@ -28,6 +31,11 @@ from runnerops.autoscale.store import (  # noqa: E402
     Settings,
     database_path,
 )
+
+
+from runnerops.autoscale.ephemeral_controller import pending_ephemeral_actions
+from runnerops.autoscale.provision_controller import pending_provision_actions
+from runnerops.autoscale.runtime import pending_start_actions
 
 
 class AuditContracts(unittest.TestCase):
@@ -438,6 +446,7 @@ class AuditContracts(unittest.TestCase):
                 [row["decision_id"] for row in store.history()["decisions"]], ["decision-1"]
             )
             self.assertEqual(store.history()["queue_observations"], [])
+            self.assertEqual(store.explain("decision-1")["decision"]["evidence"]["queue"][0]["job_id"], 123)
             cancelled = {**self.action(), "state": "cancelled", "finished_at": self.at()}
             store.record_action(cancelled)
             self.assertEqual(len(store.history()["decisions"]), 1)
@@ -447,6 +456,7 @@ class AuditContracts(unittest.TestCase):
             self.assertEqual(
                 store.connection.execute("SELECT COUNT(*) FROM action_events").fetchone()[0], 0
             )
+            self.assertEqual(store.connection.execute("SELECT COUNT(*) FROM decision_queue_evidence").fetchone()[0], 0)
 
     def test_row_caps_prune_closed_records_and_fail_safe_for_active(self):
         with self.store(settings=Settings(max_records=2)) as store:
@@ -574,9 +584,127 @@ class AuditContracts(unittest.TestCase):
             decision["decision_id"] = "x'); DROP TABLE decisions;--"
             self.error("invalid_identifier", store.record_decision, decision)
             decision = self.decision()
-            decision["evidence"]["queue"] *= 101
+            decision["evidence"]["queue"] *= MAX_PLANNER_QUEUE_ROWS + 1
             self.error("payload_too_large", store.record_decision, decision)
             self.assertEqual(store.history()["decisions"], [])
+
+    def test_oversized_logical_decision_round_trips_without_using_live_observations(self):
+        decision = self.decision()
+        item = decision["evidence"]["queue"][0]
+        labels = [f"label-{index:02}-" + "x" * 50 for index in range(32)]
+        decision["evidence"]["queue"] = [
+            {**item, "job_id": 100 + index, "required_labels": labels} for index in range(40)
+        ]
+        decision["evidence"]["queued_job_count"] = 40
+        normalized = decision_record(decision)
+        self.assertGreater(len(json.dumps(normalized, separators=(",", ":")).encode()), 32768)
+        with self.store() as store:
+            store.observe(self.snapshot())
+            self.assertTrue(store.record_decision(decision))
+            self.advance()
+            store.observe(self.snapshot(jobs=(999,), attempt=2))
+            self.assertFalse(store.record_decision(decision))
+            changed = {**item, "job_id": 42, "required_labels": labels}
+            conflicting = {**decision, "evidence": {**decision["evidence"],
+                           "queue": [changed, *decision["evidence"]["queue"][1:]]}}
+            self.error("idempotency_conflict", store.record_decision, conflicting)
+            header = store.connection.execute("SELECT payload FROM decisions").fetchone()[0]
+            self.assertLess(len(header.encode()), 32768)
+            self.assertEqual(json.loads(header)["evidence"]["queue"]["count"], 40)
+        with self.store(writable=False) as reader:
+            explanation = reader.explain("decision-1")["decision"]
+            history = reader.history(repository="example/mixedcase")
+        self.assertEqual(explanation, {**normalized, "updated_at": normalized["timestamp"]})
+        self.assertEqual(history["decisions"], [explanation])
+        self.assertEqual(self.cli("explain", "--decision", "decision-1")["decision"], explanation)
+        self.assertEqual(self.cli("history")["decisions"], [explanation])
+
+    def test_migration_retains_legacy_inline_decision_and_allows_read_before_write(self):
+        self.path.parent.mkdir(mode=0o700)
+        legacy = decision_record(self.decision())
+        with sqlite3.connect(self.path) as connection:
+            for version in (1, 2):
+                for statement in MIGRATIONS[version]:
+                    connection.execute(statement)
+                connection.execute("INSERT INTO schema_migrations VALUES (?,?)", (version, self.at()))
+            connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
+            connection.execute("PRAGMA user_version=2")
+            connection.execute("INSERT INTO decisions VALUES (?,?,?,?,?)", (
+                legacy["decision_id"], legacy["repository"], legacy["timestamp"], legacy["timestamp"], encode(legacy)
+            ))
+        self.path.chmod(0o600)
+        before = self.path.read_bytes()
+        with self.store(writable=False) as reader:
+            self.assertEqual(reader.explain("decision-1")["decision"]["evidence"], legacy["evidence"])
+        self.assertEqual(before, self.path.read_bytes())
+        with self.store() as store:
+            self.assertFalse(store.record_decision(legacy))
+            self.assertEqual(store.connection.execute("SELECT COUNT(*) FROM decision_queue_evidence").fetchone()[0], 0)
+            self.assertEqual(store.history()["decisions"][0]["evidence"], legacy["evidence"])
+
+    def test_failed_detail_insert_rolls_back_decision_and_actions(self):
+        with self.store() as store:
+            store.connection.execute("""CREATE TRIGGER reject_detail BEFORE INSERT ON decision_queue_evidence
+                WHEN NEW.position = 1 BEGIN SELECT RAISE(ABORT, 'test'); END""")
+            decision = self.decision()
+            queue = decision["evidence"]["queue"]
+            queue.append({**queue[0], "job_id": 999})
+            self.error("integrity_conflict", store.record_decision, decision, [self.action()])
+            for table in ("decisions", "decision_queue_evidence", "actions", "action_events"):
+                self.assertEqual(store.connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+
+    def test_corrupt_or_missing_detail_blocks_reads_and_action_start(self):
+        with self.store() as store:
+            store.record_decision(self.decision(), [self.action()])
+            initial = store.connection.execute("SELECT payload FROM decision_queue_evidence").fetchone()[0]
+            self.advance()
+            started = {**self.action(), "state": "started", "started_at": self.at()}
+            store.connection.execute("UPDATE decision_queue_evidence SET payload=?", (initial.replace("123", "124"),))
+            self.error("store_corrupt", store.explain, "decision-1")
+            self.error("store_corrupt", store.record_action, started)
+            store.connection.execute("DELETE FROM decision_queue_evidence")
+            self.error("store_corrupt", store.history)
+            self.assertEqual(store.connection.execute("SELECT state FROM actions").fetchone()[0], "planned")
+            self.assertEqual(store.connection.execute("SELECT COUNT(*) FROM action_events").fetchone()[0], 1)
+
+    def test_pending_action_readers_recover_full_scoped_decisions(self):
+        cases = (
+            ("START_LOCAL", pending_start_actions),
+            ("PROVISION_LOCAL", pending_provision_actions),
+            ("CREATE_EPHEMERAL", pending_ephemeral_actions),
+        )
+        with self.store() as store:
+            for index, (kind, read_pending) in enumerate(cases):
+                decision = self.decision(f"decision-{index}")
+                decision["decision"] = kind
+                item = decision["evidence"]["queue"][0]
+                decision["evidence"]["queue"] = [{**item, "job_id": j} for j in range(1, 221)]
+                decision["evidence"]["queued_job_count"] = 220
+                action = self.action(f"pending-{index}", decision["decision_id"])
+                action["kind"] = kind
+                if kind == "CREATE_EPHEMERAL":
+                    action["target"] = "a" * 32
+                store.record_decision(decision, [action])
+                self.assertEqual(read_pending(store, "example/mixedcase")[0]["decision"], decision_record(decision))
+                self.assertEqual(read_pending(store, "Example/Other"), [])
+
+    def test_database_full_rolls_back_large_decision_and_keeps_earlier_evidence(self):
+        with self.store() as store:
+            earlier = decision_record(self.decision("earlier"))
+            store.record_decision(earlier)
+            pages = store.connection.execute("PRAGMA page_count").fetchone()[0]
+            store.connection.execute(f"PRAGMA max_page_count={pages + 1}")
+            decision = self.decision()
+            item = decision["evidence"]["queue"][0]
+            labels = [f"label-{index:02}-" + "x" * 50 for index in range(32)]
+            decision["evidence"]["queue"] = [
+                {**item, "job_id": j, "required_labels": labels} for j in range(1, 41)
+            ]
+            decision["evidence"]["queued_job_count"] = 40
+            self.error("store_full", store.record_decision, decision, [self.action()])
+            self.assertEqual(store.history()["decisions"], [{**earlier, "updated_at": earlier["timestamp"]}])
+            self.assertEqual(store.connection.execute("SELECT COUNT(*) FROM decision_queue_evidence").fetchone()[0], 1)
+            self.assertEqual(store.connection.execute("SELECT COUNT(*) FROM actions").fetchone()[0], 0)
 
     def test_non_audit_commands_work_without_sqlite(self):
         pythonpath = self.base / "python"

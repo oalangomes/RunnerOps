@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .contracts import (
     AuditError,
+    MAX_PLANNER_QUEUE_ROWS,
     action_record,
     canonical_repo,
     decision_record,
@@ -28,7 +29,8 @@ from .pressure import (
     prune_pressure,
 )
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+DECISION_QUEUE_FORMAT = "decision_queue_v1"
 APPLICATION_ID = 0x52554E41  # RUNA
 MAX_DB_BYTES = 64 * 1024 * 1024
 MIGRATIONS = {
@@ -62,6 +64,13 @@ MIGRATIONS = {
         PRIMARY KEY (action_id,state))""",
     ),
     2: PRESSURE_MIGRATION,
+    3: (
+        f"""CREATE TABLE decision_queue_evidence (
+        decision_id TEXT NOT NULL REFERENCES decisions(decision_id) ON DELETE CASCADE,
+        position INTEGER NOT NULL CHECK (position >= 0 AND position < {MAX_PLANNER_QUEUE_ROWS}),
+        payload TEXT NOT NULL CHECK (length(CAST(payload AS BLOB)) <= 32768),
+        PRIMARY KEY (decision_id, position)) WITHOUT ROWID""",
+    ),
 }
 
 
@@ -237,17 +246,16 @@ class AuditStore:
             self.connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
 
     def _check_schema(self):
-        if (
-            self.connection.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION
-            or self.connection.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID
-        ):
+        version = self.connection.execute("PRAGMA user_version").fetchone()[0]
+        supported = (SCHEMA_VERSION,) if self.writable else (2, SCHEMA_VERSION)
+        if version not in supported or self.connection.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise AuditError("unsupported_schema")
         if [
             row[0]
             for row in self.connection.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             )
-        ] != list(range(1, SCHEMA_VERSION + 1)):
+        ] != list(range(1, version + 1)):
             raise AuditError("unsupported_schema")
         for table in (
             "repository_observations",
@@ -257,6 +265,8 @@ class AuditStore:
             "action_events",
         ):
             self.connection.execute(f"SELECT * FROM {table} LIMIT 0")
+        if version == SCHEMA_VERSION:
+            self.connection.execute("SELECT decision_id,position,payload FROM decision_queue_evidence LIMIT 0")
         check_pressure_schema(self.connection)
         if self.connection.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
             raise AuditError("store_corrupt")
@@ -355,6 +365,43 @@ class AuditStore:
             self._prune(protected_repo=repo)
         return True
 
+    @staticmethod
+    def _queue_digest(payloads):
+        # encode() emits canonical ASCII JSON with no literal newlines.
+        return hashlib.sha256("\n".join(payloads).encode("ascii")).hexdigest()
+
+    def _decision_from_row(self, row):
+        """Reconstruct immutable evidence in the caller's read/write transaction."""
+        try:
+            value = json.loads(row["payload"])
+            queue = value["evidence"]["queue"]
+            if isinstance(queue, dict):
+                count = queue["count"]
+                if (
+                    queue.keys() != {"format", "count", "sha256"}
+                    or queue["format"] != DECISION_QUEUE_FORMAT
+                    or type(count) is not int
+                    or not 1 <= count <= MAX_PLANNER_QUEUE_ROWS
+                ):
+                    raise AuditError("store_corrupt")
+                entries = self.connection.execute(
+                    "SELECT position,payload FROM decision_queue_evidence WHERE decision_id=? "
+                    "ORDER BY position LIMIT ?",
+                    (row["decision_id"], count + 1),
+                ).fetchall()
+                if len(entries) != count or any(entry["position"] != position for position, entry in enumerate(entries)):
+                    raise AuditError("store_corrupt")
+                payloads = [entry["payload"] for entry in entries]
+                if self._queue_digest(payloads) != queue["sha256"]:
+                    raise AuditError("store_corrupt")
+                value["evidence"]["queue"] = [json.loads(payload) for payload in payloads]
+            decision = decision_record(value)
+            if decision["decision_id"] != row["decision_id"] or decision["repository"] != row["repository"]:
+                raise AuditError("store_corrupt")
+            return decision
+        except (ValueError, TypeError, KeyError, AuditError):
+            raise AuditError("store_corrupt") from None
+
     def record_decision(self, value, actions=()):
         decision = decision_record(value)
         self._recent(decision["timestamp"])
@@ -365,12 +412,18 @@ class AuditStore:
             raise AuditError("invalid_action_batch")
         with self.transaction():
             previous = self.connection.execute(
-                "SELECT payload FROM decisions WHERE decision_id=?", (decision["decision_id"],)
+                "SELECT decision_id,repository,payload FROM decisions WHERE decision_id=?",
+                (decision["decision_id"],),
             ).fetchone()
-            if previous and previous["payload"] != encode(decision):
+            if previous and self._decision_from_row(previous) != decision:
                 raise AuditError("idempotency_conflict")
             self._prune(protected_decision=decision["decision_id"])
             if not previous:
+                queue = [encode(item) for item in decision["evidence"]["queue"]]
+                summary = decision
+                if queue:
+                    manifest = {"format": DECISION_QUEUE_FORMAT, "count": len(queue), "sha256": self._queue_digest(queue)}
+                    summary = {**decision, "evidence": {**decision["evidence"], "queue": manifest}}
                 self.connection.execute(
                     "INSERT INTO decisions VALUES (?,?,?,?,?)",
                     (
@@ -378,8 +431,12 @@ class AuditStore:
                         decision["repository"],
                         decision["timestamp"],
                         decision["timestamp"],
-                        encode(decision),
+                        encode(summary),
                     ),
+                )
+                self.connection.executemany(
+                    "INSERT INTO decision_queue_evidence (decision_id,position,payload) VALUES (?,?,?)",
+                    ((decision["decision_id"], position, payload) for position, payload in enumerate(queue)),
                 )
             for action in actions:
                 self._record_action(action)
@@ -406,10 +463,14 @@ class AuditStore:
                 raise AuditError("idempotency_conflict")
             return False
         decision = self.connection.execute(
-            "SELECT timestamp FROM decisions WHERE decision_id=?", (action["decision_id"],)
+            "SELECT decision_id,repository,timestamp,payload FROM decisions WHERE decision_id=?",
+            (action["decision_id"],),
         ).fetchone()
         if not decision or action["timestamp"] < decision["timestamp"]:
             raise AuditError("decision_missing_or_newer")
+        # Evidence must be readable before a new action or its start receipt.
+        if action["state"] in ("planned", "started"):
+            self._decision_from_row(decision)
         row = self.connection.execute(
             "SELECT payload FROM actions WHERE action_id=?", (action["action_id"],)
         ).fetchone()
@@ -571,15 +632,15 @@ class AuditStore:
         repository = canonical_repo(repository) if repository is not None else None
         with self._read_transaction():
             rows = self.connection.execute(
-                "SELECT decision_id,updated_at,payload FROM decisions "
+                "SELECT decision_id,repository,updated_at,payload FROM decisions "
                 "WHERE updated_at>=? AND (? IS NULL OR updated_at<?) "
                 "AND (? IS NULL OR lower(repository)=lower(?)) "
                 "ORDER BY updated_at DESC,decision_id LIMIT ?",
                 (since, until, until, repository, repository, limit + 1),
             ).fetchall()
-            decisions = [
-                {**decision_record(json.loads(row["payload"])), "updated_at": row["updated_at"]}
-                for row in rows
+            returned_decisions = [
+                {**self._decision_from_row(row), "updated_at": row["updated_at"]}
+                for row in rows[:limit]
             ]
             queue_rows = self.connection.execute(
                 "SELECT q.*,r.repository FROM queue_observations q "
@@ -591,7 +652,6 @@ class AuditStore:
             ).fetchall()
             queue = self._queue_rows_from_rows(queue_rows)
             actions = []
-            returned_decisions = decisions[:limit]
             if include_actions and returned_decisions:
                 decision_ids = [item["decision_id"] for item in returned_decisions]
                 placeholders = ",".join("?" for _ in decision_ids)
@@ -611,7 +671,7 @@ class AuditStore:
             "decisions": returned_decisions,
             "queue_observations": queue[:limit],
             "limit": limit,
-            "truncated": len(decisions) > limit or len(queue) > limit,
+            "truncated": len(rows) > limit or len(queue) > limit,
         }
         if include_actions:
             result["actions"] = actions
@@ -621,7 +681,8 @@ class AuditStore:
         decision_id = text(decision_id)
         with self._read_transaction():
             row = self.connection.execute(
-                "SELECT payload,updated_at FROM decisions WHERE decision_id=?", (decision_id,)
+                "SELECT decision_id,repository,payload,updated_at FROM decisions WHERE decision_id=?",
+                (decision_id,),
             ).fetchone()
             if row is None:
                 raise AuditError("decision_not_found")
@@ -638,7 +699,7 @@ class AuditStore:
                     )
                 ]
                 actions.append({**action_record(json.loads(action["payload"])), "events": events})
-            decision = decision_record(json.loads(row["payload"]))
+            decision = self._decision_from_row(row)
         return {
             "schema_version": 1,
             "kind": "AutoscaleExplanation",

@@ -304,11 +304,17 @@ def _controller_result(plan_result=None, *, decision=None, status, action=None, 
         "action_state": action.get("state") if action else None,
         "target": action.get("target") if action else None,
         "diagnostic": diagnostic,
+        "evaluated_policy_fingerprint": (plan_result or {}).get("policy_fingerprint"),
     }
 
 
-def _provision_result_envelope(value):
-    return {"schema_version": SCHEMA_VERSION, "kind": "AutoscaleControllerResult", **value}
+def _provision_result_envelope(value, plan_result):
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "kind": "AutoscaleControllerResult",
+        **value,
+        "evaluated_policy_fingerprint": plan_result["policy_fingerprint"],
+    }
 
 
 def _empty_audit(error):
@@ -712,7 +718,7 @@ def run_once(
                             store, current, fresh_plan, fresh_policy,
                             ephemeral_lifecycle_factory(), clock=clock,
                         )
-                        return _provision_result_envelope(ephemeral_result), code
+                        return _provision_result_envelope(ephemeral_result, fresh_plan), code
                     provision_result, code = reconcile_or_apply_provision(
                         store,
                         current,
@@ -726,7 +732,7 @@ def run_once(
                         ),
                         clock=clock,
                     )
-                    return _provision_result_envelope(provision_result), code
+                    return _provision_result_envelope(provision_result, fresh_plan), code
 
                 if initial_decision is None:
                     observed = {item["action_id"]: item for item in
@@ -742,7 +748,7 @@ def run_once(
                             store, healthy[0], fresh_plan, fresh_policy,
                             ephemeral_lifecycle_factory(), clock=clock,
                         )
-                        return _provision_result_envelope(ephemeral_result), code
+                        return _provision_result_envelope(ephemeral_result, fresh_plan), code
                     return _controller_result(
                         fresh_plan,
                         status="inconclusive",
@@ -847,7 +853,7 @@ def run_once(
                         ),
                         clock=clock,
                     )
-                    return _provision_result_envelope(provision_result), code
+                    return _provision_result_envelope(provision_result, fresh_plan), code
 
                 if expected_kind == "CREATE_EPHEMERAL":
                     if not (fresh_policy.get("local_ephemeral") or {}).get("enabled"):
@@ -866,7 +872,7 @@ def run_once(
                         store, {"decision": initial_decision, "action": planned},
                         fresh_plan, fresh_policy, ephemeral_lifecycle_factory(), clock=clock,
                     )
-                    return _provision_result_envelope(ephemeral_result), code
+                    return _provision_result_envelope(ephemeral_result, fresh_plan), code
 
                 return _controller_result(
                     decision=initial_decision,

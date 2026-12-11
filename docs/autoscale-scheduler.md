@@ -122,3 +122,44 @@ journalctl --user -u runnerops-autoscale-<repository>-<id>.service --since 30m
 
 The scheduled controller's JSON result is written to the user journal. Durable
 audit records remain the source of queue evidence, decisions and action outcomes.
+
+## Inspeção somente leitura de policy
+
+Use `runnerctl autoscale policy show [owner/repo|.] [--json]` para examinar uma
+policy por repositório. O comando lê o origin Git, uma identidade já registrada
+pelo scheduler ou os metadados de repositório no GitHub. Com identidade local
+comprovada, toda a inspeção é local. O comando só consulta a API para resolver
+uma identidade que ainda não pôde comprovar. A leitura funciona sem consultar
+fila ou inventário de runners.
+
+O resultado `AutoscalePolicyInspection` usa `schema_version: 1`:
+
+| Campo | Evidência |
+|---|---|
+| `desired` | Reservado para uma fonte canônica de policy desejada por repo. Neste incremento, o RunnerOps ainda não possui essa fonte. |
+| `persisted_snapshot` | Última captura feita por `autoscale enable` no arquivo do scheduler. A leitura valida a identidade e os campos escritos pelo scheduler. Arquivos legados com campos ausentes são sinalizados sem presumir defaults. |
+| `shell_projection` | Policy normalizada do ambiente desta invocação, após a configuração geral e os overrides do chamador. As variáveis de um snapshot gerenciado são excluídas dessa projeção. |
+| `effective` | Fingerprint da policy de decisão avaliada na invocação identificada pelo systemd. Se o serviço já liberou o ID, o comando busca o último resultado da mesma unidade no journal do boot atual. Valores normalizados só são exibidos se uma fonte inspecionada tiver o mesmo fingerprint. O timestamp indica quando essa invocação reportou a avaliação. |
+| `scheduler` | Estado observado de habilitação e atividade do timer, atividade e identidade de execução do serviço e intervalo do timer quando o systemd o fornece em formato reconhecido. Estado indisponível usa `null`. |
+| `drift` | Relações `match`, `different` ou `unknown` para as evidências comparáveis. A comparação entre snapshot e shell inclui configurações de agendamento e auditoria. O fingerprint observado só comprova os inputs normalizados do planner naquele tick. |
+| `evidence_gaps` | Motivos estáveis para origens ausentes, identidade incerta, estado não comprovável ou cobertura parcial. |
+
+`version` identifica o contrato usado para interpretar cada fonte. A versão da
+captura em formato `scheduler_env` é reconhecida pelos campos emitidos pelo
+scheduler. A CLI reutiliza o fingerprint do planner, com prefixo `sha256:`.
+O journal fornece evidência histórica de uma invocação, mesmo se o timer estiver
+inativo no momento da leitura. O campo `invocation_source` informa se o ID
+veio do manager ou do último resultado do boot atribuído à unidade. Um tick ainda em andamento, um controller legado
+ou uma invocação cujo journal foi perdido podem deixar `effective` desconhecida.
+
+A saída usa código 0 quando a inspeção local está disponível, inclusive se não
+há snapshot e os estados de timer e serviço são conhecidos. O código 2 sinaliza
+policy ou settings inválidos. O código 3 sinaliza evidência inconclusiva, por
+exemplo identidade não resolvida, snapshot legado/inacessível, estado do
+systemd indisponível ou timer ativo sem avaliação atestada. Use os campos de
+cada fonte e as lacunas para interpretar o resultado.
+
+O comando lê o snapshot como dados, aceita somente os campos emitidos pelo
+scheduler e mostra apenas valores normalizados. A resposta omite arquivos
+brutos, mensagens de erro externas e dados de credencial identificados. Plan e
+apply da família `autoscale policy` serão entregues em incrementos próprios.

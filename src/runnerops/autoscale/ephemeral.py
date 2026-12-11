@@ -16,24 +16,26 @@ from .provision import PROFILES
 MAX_EVIDENCE_ACTIONS = 1000
 
 
-def load_ephemeral_policy():
+def load_ephemeral_policy(env=None):
+    env = os.environ if env is None else env
+
     def integer(name, default, minimum, maximum):
         try:
-            value = int(os.environ.get(name, str(default)).strip())
+            value = int(env.get(name, str(default)).strip())
         except ValueError:
             raise ValueError("invalid_local_ephemeral_policy") from None
         if not minimum <= value <= maximum:
             raise ValueError("invalid_local_ephemeral_policy")
         return value
 
-    raw = os.environ.get("RUNNER_AUTOSCALE_LOCAL_EPHEMERAL_ENABLED", "false").strip().lower()
+    raw = env.get("RUNNER_AUTOSCALE_LOCAL_EPHEMERAL_ENABLED", "false").strip().lower()
     if raw not in ("true", "false", "1", "0", "yes", "no", "on", "off"):
         raise ValueError("invalid_local_ephemeral_policy")
     enabled = raw in ("true", "1", "yes", "on")
     maximum = integer("RUNNER_AUTOSCALE_MAX_ACTIVE_LOCAL_EPHEMERALS", 1, 1, 1000)
     cooldown = integer("RUNNER_AUTOSCALE_EPHEMERAL_SCALE_OUT_COOLDOWN_SECONDS", 30, 1, 86400 * 30)
-    profile = os.environ.get("RUNNER_AUTOSCALE_LOCAL_EPHEMERAL_PROFILE", "").strip().lower()
-    raw_labels = os.environ.get("RUNNER_AUTOSCALE_LOCAL_EPHEMERAL_LABELS", "").strip()
+    profile = env.get("RUNNER_AUTOSCALE_LOCAL_EPHEMERAL_PROFILE", "").strip().lower()
+    raw_labels = env.get("RUNNER_AUTOSCALE_LOCAL_EPHEMERAL_LABELS", "").strip()
     try:
         labels = label_list([part.strip() for part in raw_labels.split(",")]) if raw_labels else []
     except AuditError:

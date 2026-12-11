@@ -38,7 +38,7 @@ route authorization, safety and completeness. Review the plan as a proposal.
 
 The evidence file must be explicitly provided and versioned, and is not proof
 of live effective scheduler state. UNKNOWN is the correct response when public
-policy evidence is absent. Do not edit env files, scheduler units or call
+policy evidence is absent. Inspect `runnerctl autoscale policy show . --json` to verify policy origin, drift and the scheduler evidence for this repository. The inspection result has its own schema. Reconciliation consumes its documented policy-evidence formats. Do not edit env files, scheduler units or call
 autoscale run-once to solve a configuration mismatch. Canonical policy
 show/plan/apply is tracked separately in #144.
 

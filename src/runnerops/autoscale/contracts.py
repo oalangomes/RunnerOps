@@ -16,6 +16,8 @@ DECISIONS = (
     "INCONCLUSIVE",
 )
 ACTION_STATES = ("planned", "started", "succeeded", "failed", "cancelled")
+# The planner and durable decision share the same bound on exact queue evidence.
+MAX_PLANNER_QUEUE_ROWS = 1000
 CAPACITY = ("available_now", "busy_capacity", "provisioned_idle", "inconclusive")
 SECRET_KEY = re.compile(r"token|secret|password|credential|authorization|private.?key", re.I)
 SECRET_VALUE = re.compile(
@@ -167,7 +169,7 @@ def decision_record(value):
     )
     if evidence["queue_status"] not in ("complete", "inconclusive"):
         raise AuditError("invalid_queue_status")
-    if not isinstance(evidence["queue"], list) or len(evidence["queue"]) > 100:
+    if not isinstance(evidence["queue"], list) or len(evidence["queue"]) > MAX_PLANNER_QUEUE_ROWS:
         raise AuditError("payload_too_large")
     fields(evidence["capacity"], (*CAPACITY, "active_local_runner_count"))
 
@@ -216,7 +218,6 @@ def decision_record(value):
         for item in result["evidence"]["queue"]
     ):
         raise AuditError("invalid_evidence_time")
-    encode(result)
     return result
 
 

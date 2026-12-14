@@ -7,7 +7,7 @@ from runnerops.ephemeral.contracts import LifecycleState
 from runnerops.ephemeral.identity import runner_identity, validate_action_id
 from runnerops.ephemeral.lifecycle import CleanupRefused
 
-from .contracts import action_record, canonical_repo, decision_record, timestamp
+from .contracts import action_record, canonical_repo, timestamp
 from .planner import policy_fingerprint
 
 
@@ -34,20 +34,19 @@ def pending_ephemeral_actions(store, repository):
     repository = canonical_repo(repository)
     with store._read_transaction():
         rows = store.connection.execute(
-            """SELECT d.payload AS decision_payload, a.payload AS action_payload
+            """SELECT d.decision_id,d.repository,d.payload,a.payload AS action_payload
             FROM actions a JOIN decisions d USING(decision_id)
             WHERE lower(d.repository)=lower(?) AND a.state IN ('planned','started')
               AND a.payload LIKE '%CREATE_EPHEMERAL%'
             ORDER BY a.updated_at, a.action_id LIMIT 1001""", (repository,)
         ).fetchall()
-    if len(rows) > 1000:
-        raise ValueError("too_many_ephemeral_actions")
-    result = []
-    for row in rows:
-        decision = decision_record(json.loads(row["decision_payload"]))
-        action = action_record(json.loads(row["action_payload"]))
-        if action["kind"] == "CREATE_EPHEMERAL":
-            result.append({"decision": decision, "action": action})
+        if len(rows) > 1000:
+            raise ValueError("too_many_ephemeral_actions")
+        result = []
+        for row in rows:
+            action = action_record(json.loads(row["action_payload"]))
+            if action["kind"] == "CREATE_EPHEMERAL":
+                result.append({"decision": store._decision_from_row(row), "action": action})
     return result
 
 

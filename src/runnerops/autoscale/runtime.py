@@ -10,6 +10,7 @@ from datetime import timezone
 
 from .contracts import (
     AuditError,
+    MAX_PLANNER_QUEUE_ROWS,
     action_record,
     canonical_repo,
     decision_record,
@@ -18,9 +19,6 @@ from .contracts import (
     timestamp,
 )
 from .pressure import read_pressure_evidence
-
-# Exact queue evidence remains bounded independently from aggregate scope evidence.
-MAX_PLANNER_QUEUE_ROWS = 1000
 
 
 def _repo_key(repository):
@@ -146,7 +144,7 @@ def pending_start_actions(store, repository, target=None):
     repository = canonical_repo(repository)
     with store._read_transaction():
         rows = store.connection.execute(
-            """SELECT d.payload AS decision_payload, a.payload AS action_payload
+            """SELECT d.decision_id,d.repository,d.payload,a.payload AS action_payload
             FROM actions a
             JOIN decisions d USING(decision_id)
             WHERE lower(d.repository)=lower(?)
@@ -155,15 +153,14 @@ def pending_start_actions(store, repository, target=None):
             (repository,),
         ).fetchall()
 
-    result = []
-    for row in rows:
-        decision = decision_record(json.loads(row["decision_payload"]))
-        action = action_record(json.loads(row["action_payload"]))
-        if action["kind"] != "START_LOCAL":
-            continue
-        if target is not None and action["target"] != target:
-            continue
-        result.append({"decision": decision, "action": action})
+        result = []
+        for row in rows:
+            action = action_record(json.loads(row["action_payload"]))
+            if action["kind"] != "START_LOCAL":
+                continue
+            if target is not None and action["target"] != target:
+                continue
+            result.append({"decision": store._decision_from_row(row), "action": action})
     return result
 
 

@@ -248,7 +248,7 @@ When the user explicitly asks for an immediate governed autoscale evaluation and
 RUNNER_AUTOSCALE_ENABLED=true runnerctl autoscale run-once . --json
 ```
 
-The deterministic planner may select `START_LOCAL`, opt-in bounded `PROVISION_LOCAL`, or opt-in bounded `CREATE_EPHEMERAL`. The controller applies at most one new local mutation per iteration and reconciles the exact persisted ephemeral lifecycle on later ticks. Inspect `runnerctl autoscale plan . --json` and `runnerctl autoscale explain --decision <decision-id> --json` when tracing a decision. Do not select an ephemeral runner from queue evidence yourself.
+The deterministic planner may select `START_LOCAL`, opt-in bounded `PROVISION_LOCAL`, or opt-in bounded `CREATE_EPHEMERAL`. The controller applies at most one new local mutation per iteration and reconciles the exact persisted ephemeral lifecycle on later ticks. Inspect `runnerctl autoscale plan . --json` and `runnerctl autoscale explain --decision <decision-id> --json` when tracing a decision. Do not select an ephemeral runner from queue evidence yourself. The retained decision contains immutable queue evidence from its own observation. Treat audit persistence or integrity failures as inconclusive and preserve the decision and action identities during recovery.
 
 Verify the outcome against the exact target and record the evidence:
 

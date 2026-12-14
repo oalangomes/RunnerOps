@@ -100,6 +100,8 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("status", "reconcile", "cleanup"):
         command = subparsers.add_parser(name)
         command.add_argument("action_id")
+        if name == "reconcile":
+            command.add_argument("--job-id", type=int, help="official job for inconclusive terminal recovery")
         command.add_argument("--json", action="store_true")
     return parser
 
@@ -130,7 +132,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             _emit(action, args.json)
             return 0
         if args.command == "reconcile":
-            action = lifecycle.reconcile(action_id)
+            action = lifecycle.reconcile(action_id, job_id=args.job_id)
             _emit(action, args.json)
             return 0 if action.action_state in SUCCESS_STATES else 2
         action = lifecycle.cleanup(action_id)

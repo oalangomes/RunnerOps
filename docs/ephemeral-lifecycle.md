@@ -16,12 +16,12 @@ does not provide container/VM isolation.
 ```bash
 runnerctl ephemeral create .
 runnerctl ephemeral status <action-id>
-runnerctl ephemeral reconcile <action-id>
+runnerctl ephemeral reconcile <action-id> [--job-id ID]
 runnerctl ephemeral cleanup <action-id>
 ```
 
-`create` performs real GitHub registration and is never called by the autoscale
-planner/controller in this slice. It reuses the verified official runner package
+`create` performs real GitHub registration. The governed controller invokes the
+same lifecycle for an approved `CREATE_EPHEMERAL` decision. The lifecycle reuses the verified official runner package
 cache, registers with `--ephemeral`, and starts one exact systemd template
 instance. Run `runnerctl platform-authorize` after installing/upgrading so the
 root-owned ephemeral unit template is present. If `RUNNER_EPHEMERAL_ROOT` changes,
@@ -44,9 +44,10 @@ The lifecycle keeps these dimensions separate in `EphemeralAction` v1:
 |---|---|
 | desired | `ONE_JOB_TERMINAL_AND_CLEANED` |
 | action | `REQUESTED`, `REGISTERING`, `REGISTERED`, `ONLINE`, `BUSY`, `TERMINAL`, `CLEANUP_PENDING`, `CLEANED`, or an explicit inconclusive state |
+| registration | exact numeric GitHub runner ID committed before the first systemd start |
 | local | exact systemd unit, active/sub state, service result, observed main PID, local config identity and `agentId` |
 | GitHub | exact identity, runner id, optional API `ephemeral`, online/offline/busy/absent/ambiguous |
-| workload | first/last exact `busy=true` observation; conclusion remains `unknown` unless separately proven |
+| workload | first/last exact `busy=true` observation or a separately verified completed job and conclusion |
 | terminal | explicit evidence and reason; local exit alone is insufficient |
 | cleanup | attempts and independent remote/local/root results |
 
@@ -109,11 +110,29 @@ can continue from remote absence and a stopped local unit. `CLEANED` is
 convergent: status, reconcile, and repeated cleanup return the same state without
 observing or mutating runtime resources.
 
-Version 1 deliberately remains fail-closed for jobs too short for the bounded
-`busy=true` observation loop. A systemd exit or remote disappearance alone is not
-strong proof that one controlled workload ran. TODO: add a narrowly scoped,
-tamper-resistant workflow/job correlation proof before accepting short jobs;
-that broader GitHub workflow correlation is outside this issue.
+## Recover a missed BUSY observation
+
+A job can complete between scheduler ticks. If the action is already
+`INCONCLUSIVE_TERMINAL`, identify the job GitHub actually assigned to this
+runner and pass its numeric job ID to the exact action:
+
+```bash
+runnerctl ephemeral reconcile "$action_id" --job-id "$job_id" --json
+```
+
+RunnerOps makes one repository-scoped GET for the job during explicit recovery,
+after observing that the exact systemd unit started and exited and the remote
+registration is absent. It requires the durable runner ID and exact name to
+match the completed job, and checks that the job timestamps fall between the
+registration attempt and the observed exit. The planner candidate is a queue
+observation. GitHub's assigned runner on the completed job is the assignment
+evidence. A failed job can prove terminal lifecycle consumption.
+
+The receipt records the official job, run, attempt and conclusion without a
+fabricated BUSY sample. Automatic ticks and ordinary reconciliation reuse
+persisted evidence. Cleanup still revalidates the exact remote and local
+identities and ownership just before removing anything. API errors, conflicting
+evidence and older receipts missing the numeric registration ID stay pending.
 
 ## Explicit real-host qualification
 

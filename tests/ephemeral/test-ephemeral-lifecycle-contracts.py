@@ -6,6 +6,7 @@ import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
@@ -79,6 +80,7 @@ class FakeLocal:
         self.config_present = True
         self.config_identity = action.runner_identity
         self.status = "CONFIGURED"
+        return self.config_runner_id
 
     def start(self, action):
         self.start_calls += 1
@@ -93,6 +95,7 @@ class FakeLocal:
         return {"status": self.status, "systemd_unit": "actions.runner.fixture.service",
                 "active_state": "active" if self.status == "RUNNING" else "inactive",
                 "main_pid": 1234 if self.status == "RUNNING" else None,
+                "start_observed": self.status in ("RUNNING", "EXITED"),
                 "config_present": self.config_present,
                 "config_identity": (self.config_identity or action.runner_identity)
                                    if self.config_present else None,
@@ -123,6 +126,8 @@ class FakeGitHub:
         self.token_fails = False
         self.observed_identities = []
         self.observe_calls = 0
+        self.job_calls = []
+        self.jobs = {}
 
     @staticmethod
     def observation(status):
@@ -148,6 +153,12 @@ class FakeGitHub:
         if self.token_fails:
             raise RuntimeFailure("simulated registration material failure")
         return "short-lived-material"
+
+    def workflow_job(self, repository, job_id):
+        self.job_calls.append((repository, job_id))
+        if job_id not in self.jobs:
+            raise RuntimeFailure("simulated job evidence unavailable")
+        return self.jobs[job_id]
 
     def delete_runner(self, repository, runner_id):
         self.delete_calls += 1
@@ -485,6 +496,94 @@ class LifecycleContracts(unittest.TestCase):
         self.assertEqual(action.action_state, LifecycleState.TERMINAL.value)
         self.assertTrue(action.terminal_evidence["proven"])
         self.assertEqual(action.terminal_evidence["job_conclusion"], "unknown")
+
+    def miss_busy_sample(self):
+        start = self.local.start
+
+        def start_with_durable_identity(action):
+            self.assertEqual(self.store.load(action.action_id).registration["runner_id"], 42)
+            return start(action)
+
+        with mock.patch.object(self.local, "start", side_effect=start_with_durable_identity):
+            action = self.create()
+        self.clock.advance(4)
+        self.local.status = "EXITED"
+        self.local.config_present = False
+        self.github.queue("ABSENT")
+        inconclusive = self.lifecycle.reconcile(ACTION_ID)
+        self.assertEqual(inconclusive.action_state, LifecycleState.INCONCLUSIVE_TERMINAL.value)
+        self.assertIsNone(inconclusive.github_observation["runner_id"])
+        self.assertIsNone(inconclusive.local_observation["config_runner_id"])
+        self.assertEqual(inconclusive.registration["runner_id"], 42)
+        self.assertEqual(self.github.job_calls, [])
+        return {
+            "id": 99, "run_id": 100, "run_attempt": 2, "runner_id": 42,
+            "runner_name": action.runner_identity, "status": "completed", "conclusion": "failure",
+            "started_at": "2026-01-01T00:00:01Z", "completed_at": "2026-01-01T00:00:03Z",
+        }
+
+    def test_recovers_job_actually_executed_and_revalidates_cleanup(self):
+        proof = self.miss_busy_sample()
+        self.github.jobs[98] = {**proof, "id": 98, "runner_id": 43, "runner_name": "other-runner"}
+        self.github.jobs[99] = proof
+        rejected = self.lifecycle.reconcile(ACTION_ID, job_id=98)
+        self.assertFalse(rejected.terminal_evidence["proven"])
+
+        recovered = self.lifecycle.reconcile(ACTION_ID, job_id=99)
+        self.assertEqual(recovered.action_state, LifecycleState.TERMINAL.value)
+        self.assertTrue(recovered.terminal_evidence["proven"])
+        self.assertEqual(recovered.terminal_evidence["job_conclusion"], "failure")
+        self.assertEqual(recovered.workload_evidence["completed_job"]["id"], 99)
+        self.assertFalse(recovered.workload_evidence["observed"])
+        self.assertIsNone(recovered.workload_evidence["first_busy_at"])
+
+        self.github.queue("BUSY")
+        with self.assertRaises(CleanupRefused):
+            self.lifecycle.cleanup(ACTION_ID)
+        self.assertEqual(self.local.removed, 0)
+        self.github.queue("ABSENT")
+        resumed = self.lifecycle.reconcile(ACTION_ID)
+        self.assertEqual(resumed.action_state, LifecycleState.TERMINAL.value)
+        self.assertEqual(resumed.terminal_evidence["job_conclusion"], "failure")
+        cleaned = self.lifecycle.cleanup(ACTION_ID)
+        self.assertEqual(cleaned.action_state, LifecycleState.CLEANED.value)
+        self.assertEqual(cleaned.registration["runner_id"], 42)
+        self.assertEqual(self.github.job_calls, [("Example/Repo", 98), ("Example/Repo", 99)])
+        self.assertEqual(self.github.delete_calls, 0)
+
+    def test_job_evidence_unavailable_or_inconsistent_stays_inconclusive(self):
+        proof = self.miss_busy_sample()
+        for override in (
+            {"id": True}, {"runner_id": 43}, {"runner_name": "lookalike"},
+            {"run_attempt": None}, {"status": "in_progress"}, {"conclusion": "skipped"},
+            {"started_at": "2025-12-31T23:59:59Z"}, {"completed_at": "2026-01-01T00:01:00Z"},
+        ):
+            with self.subTest(override=override):
+                self.github.jobs[99] = {**proof, **override}
+                action = self.lifecycle.reconcile(ACTION_ID, job_id=99)
+                self.assertFalse(action.terminal_evidence["proven"])
+                self.assertIsNone(action.workload_evidence["completed_job"])
+        self.github.jobs.clear()
+        action = self.lifecycle.reconcile(ACTION_ID, job_id=99)
+        self.assertEqual(action.final_reason, "official_job_evidence_unavailable")
+        with self.assertRaises(CleanupRefused):
+            self.lifecycle.cleanup(ACTION_ID)
+
+    def test_legacy_receipt_without_runner_binding_never_queries_job(self):
+        self.github.jobs[99] = self.miss_busy_sample()
+        action = self.store.load(ACTION_ID)
+        del action.registration["runner_id"]
+        self.store.save(action)
+        action = self.lifecycle.reconcile(ACTION_ID, job_id=99)
+        self.assertEqual(action.final_reason, "durable_runner_binding_unavailable")
+        self.assertFalse(action.terminal_evidence["proven"])
+        self.assertEqual(self.github.job_calls, [])
+
+    def test_live_action_never_queries_official_job(self):
+        self.create("BUSY")
+        action = self.lifecycle.reconcile(ACTION_ID, job_id=99)
+        self.assertEqual(action.action_state, LifecycleState.BUSY.value)
+        self.assertEqual(self.github.job_calls, [])
 
     def test_cleanup_is_idempotent_and_converges(self):
         self.create("ONLINE")

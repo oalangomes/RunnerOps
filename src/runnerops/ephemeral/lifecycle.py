@@ -5,6 +5,8 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, Optional
 
+from runnerops.capacity import positive_id
+
 from .contracts import EphemeralAction, LifecycleState
 from .duration import finite_positive_duration
 from .identity import disposable_root, new_action_id, runner_identity, validate_action_id
@@ -189,7 +191,9 @@ class EphemeralLifecycle:
         action.registration["last_attempt_at"] = self.clock()
         self._save_transition(action, LifecycleState.REGISTERING, "registration_initiated")
         try:
-            self.local.configure(action, registration_material)
+            runner_id = self.local.configure(action, registration_material)
+            if not positive_id(runner_id):
+                raise ReconcileRequired("registration did not prove a numeric runner identity")
         except Exception:
             action.registration.update({"configured": False, "uncertainty": True,
                                         "reconcile_required": True, "safe_retry_authorized": False})
@@ -199,7 +203,7 @@ class EphemeralLifecycle:
         finally:
             registration_material = None
 
-        action.registration.update({"configured": True, "uncertainty": False,
+        action.registration.update({"configured": True, "runner_id": runner_id, "uncertainty": False,
                                     "reconcile_required": False, "safe_retry_authorized": False,
                                     "consecutive_absence_observations": 0,
                                     "first_absence_observed_at": None,
@@ -258,6 +262,12 @@ class EphemeralLifecycle:
                      "config_present": False, "config_identity": None,
                      "config_runner_id": None,
                      "reason": "local_observation_failed"}
+        registered_id = action.registration.get("runner_id")
+        if registered_id is not None and (
+            not positive_id(registered_id)
+            or (local.get("config_present") is True and local.get("config_runner_id") != registered_id)
+        ):
+            local.update(status="UNKNOWN", reason="durable_runner_identity_mismatch")
         local["observed_at"] = self.clock()
         action.local_observation = local
         remote = self._observe_github(action)
@@ -265,10 +275,10 @@ class EphemeralLifecycle:
             local_id = local.get("config_runner_id")
             remote_id = remote.get("runner_id")
             identity_correlated = (
-                local.get("config_present") is True
+                local["status"] != "UNKNOWN"
+                and local.get("config_present") is True
                 and local.get("config_identity") == action.runner_identity
-                and type(local_id) is int and local_id > 0
-                and type(remote_id) is int and remote_id > 0
+                and positive_id(local_id) and positive_id(remote_id)
                 and local_id == remote_id
                 and remote.get("ephemeral") is not False
             )
@@ -296,11 +306,13 @@ class EphemeralLifecycle:
             self._record_observations(action)
             return action
 
-    def reconcile(self, action_id: str) -> EphemeralAction:
+    def reconcile(self, action_id: str, *, job_id: Optional[int] = None) -> EphemeralAction:
+        if job_id is not None and not positive_id(job_id):
+            raise ValueError("job id must be a positive integer")
         with self.store.lock(action_id):
-            return self._reconcile_locked(action_id)
+            return self._reconcile_locked(action_id, job_id)
 
-    def _reconcile_locked(self, action_id: str) -> EphemeralAction:
+    def _reconcile_locked(self, action_id: str, job_id: Optional[int]) -> EphemeralAction:
         action = self.store.load(action_id)
         if action.action_state == LifecycleState.CLEANED.value:
             return action
@@ -328,8 +340,10 @@ class EphemeralLifecycle:
                 self._save_transition(action, LifecycleState.INCONCLUSIVE_REGISTRATION,
                                       "exact_remote_identity_present_but_local_configuration_missing")
                 return action
-            action.registration.update({"configured": True, "uncertainty": False,
-                                        "reconcile_required": False, "safe_retry_authorized": False})
+            action.registration.update({
+                "configured": True, "runner_id": action.github_observation["runner_id"],
+                "uncertainty": False, "reconcile_required": False, "safe_retry_authorized": False,
+            })
             if local not in ("RUNNING", "STARTING") and remote != "BUSY":
                 try:
                     process = self.local.start(action)
@@ -428,7 +442,11 @@ class EphemeralLifecycle:
 
         if action.registration.get("configured"):
             if local in ("EXITED", "ABSENT", "ALLOCATED"):
-                if action.workload_evidence.get("observed"):
+                if action.workload_evidence.get("completed_job"):
+                    if action.action_state not in (LifecycleState.TERMINAL.value, LifecycleState.CLEANUP_PENDING.value):
+                        self._save_transition(action, LifecycleState.TERMINAL,
+                                              "official_job_terminal_evidence_revalidated")
+                elif action.workload_evidence.get("observed"):
                     action.terminal_evidence.update({
                         "proven": True,
                         "observed_at": self.clock(),
@@ -437,6 +455,12 @@ class EphemeralLifecycle:
                     })
                     self._save_transition(action, LifecycleState.TERMINAL,
                                           "one_job_lifecycle_terminal_job_conclusion_unknown")
+                elif (job_id is not None
+                      and action.action_state == LifecycleState.INCONCLUSIVE_TERMINAL.value
+                      and not action.terminal_evidence.get("proven")
+                      and local == "EXITED"
+                      and action.local_observation.get("start_observed") is True):
+                    self._recover_completed_job(action, job_id)
                 else:
                     self._save_transition(action, LifecycleState.INCONCLUSIVE_TERMINAL,
                                           "remote_absence_and_local_exit_without_workload_evidence")
@@ -444,6 +468,52 @@ class EphemeralLifecycle:
                 self._save_transition(action, LifecycleState.INCONCLUSIVE_TERMINAL,
                                       "remote_disappearance_does_not_prove_local_terminal")
         return action
+
+    def _recover_completed_job(self, action: EphemeralAction, job_id: int) -> None:
+        runner_id = action.registration.get("runner_id")
+        registered = self._parse_observed_at(action.registration.get("last_attempt_at"))
+        exit_observed = self._parse_observed_at(action.local_observation.get("observed_at"))
+        if (not positive_id(runner_id) or registered is None or exit_observed is None
+                or exit_observed < registered or action.runner_identity != runner_identity(action.action_id)):
+            self._save_transition(action, LifecycleState.INCONCLUSIVE_TERMINAL,
+                                  "durable_runner_binding_unavailable")
+            return
+
+        self.local.validate_owned_root(action, allow_missing=False)
+        try:
+            job = self.github.workflow_job(action.repository, job_id)
+        except (OSError, RuntimeError, ValueError):
+            self._save_transition(action, LifecycleState.INCONCLUSIVE_TERMINAL,
+                                  "official_job_evidence_unavailable")
+            return
+        started = self._parse_observed_at(job.get("started_at"))
+        completed = self._parse_observed_at(job.get("completed_at"))
+        # GitHub timestamps have second precision. The registration attempt
+        # precedes the local process start, which is independently observed.
+        if (not positive_id(job.get("id")) or job["id"] != job_id
+                or not positive_id(job.get("runner_id")) or job["runner_id"] != runner_id
+                or job.get("runner_name") != action.runner_identity
+                or not positive_id(job.get("run_id")) or not positive_id(job.get("run_attempt"))
+                or job.get("status") != "completed"
+                or job.get("conclusion") not in (
+                    "success", "failure", "cancelled", "timed_out", "neutral", "action_required",
+                )
+                or started is None or completed is None
+                or not registered.replace(microsecond=0) <= started <= completed <= exit_observed):
+            self._save_transition(action, LifecycleState.INCONCLUSIVE_TERMINAL,
+                                  "official_job_evidence_does_not_match_runner")
+            return
+
+        action.workload_evidence["completed_job"] = {
+            key: job[key] for key in ("id", "run_id", "run_attempt", "runner_id", "runner_name",
+                                      "started_at", "completed_at", "conclusion")
+        }
+        action.workload_evidence["job_conclusion"] = job["conclusion"]
+        action.terminal_evidence.update(
+            proven=True, observed_at=self.clock(), reason="official_job_local_exit_and_remote_absence",
+            job_conclusion=job["conclusion"],
+        )
+        self._save_transition(action, LifecycleState.TERMINAL, "one_job_lifecycle_terminal_official_job")
 
     def cleanup(self, action_id: str) -> EphemeralAction:
         with self.store.lock(action_id):

@@ -72,6 +72,7 @@ Capacity and autoscale:
   runnerctl autoscale status [owner/repo|.] [--json]
   runnerctl autoscale disable [owner/repo|.]
   runnerctl autoscale plan [owner/repo|.] [--json]
+  runnerctl autoscale policy show [owner/repo|.] [--json]
   runnerctl autoscale run-once [owner/repo|.] [--json]
   runnerctl autoscale history [--since DURATION] [--json]
   runnerctl autoscale explain --decision ID [--json]
@@ -283,13 +284,15 @@ Uso:
   runnerctl autoscale status [owner/repo|.] [--json]
   runnerctl autoscale disable [owner/repo|.]
   runnerctl autoscale plan [owner/repo|.] [--json]
+  runnerctl autoscale policy show [owner/repo|.] [--json]
   runnerctl autoscale run-once [owner/repo|.] [--json]
   runnerctl autoscale history [--since DURATION] [--json]
   runnerctl autoscale explain --decision ID [--json]
 
 enable/disable gerenciam somente um timer systemd de usuário. status/plan são
 read-only. run-once é governado por RUNNER_AUTOSCALE_ENABLED=true e executa
-somente ações locais explicitamente suportadas.
+somente ações locais explicitamente suportadas. policy show inspeciona fontes
+de policy e evidência local do scheduler.
 
 Exemplos:
   runnerctl autoscale plan .
@@ -1839,8 +1842,8 @@ case "$cmd" in
     if [[ "$cmd" == "autoscale" ]]; then
       sub="${1:-}"
       case "$sub" in
-        enable|disable|status|plan|run-once|history|explain) ;;
-        *) die "autoscale aceita enable, disable, status, plan, run-once, history ou explain" ;;
+        enable|disable|status|plan|policy|run-once|history|explain) ;;
+        *) die "autoscale aceita enable, disable, status, plan, policy, run-once, history ou explain" ;;
       esac
       shift
       if [[ "$sub" == "enable" || "$sub" == "disable" || "$sub" == "status" ]]; then
@@ -1849,6 +1852,13 @@ case "$cmd" in
         python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1 ||
           die "autoscale $sub exige python3 3.8+"
         exec python3 -B -m runnerops.autoscale.scheduler "$sub" "$@"
+      fi
+      if [[ "$sub" == "policy" ]]; then
+        [[ -f "$RUNNEROPS_SRC_ROOT/runnerops/autoscale/policy.py" ]] || die "módulo autoscale policy ausente em: $PLATFORM_HOME"
+        command -v python3 >/dev/null 2>&1 || die "autoscale policy exige python3 3.8+"
+        python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1 ||
+          die "autoscale policy exige python3 3.8+"
+        exec python3 -B -m runnerops.autoscale.policy "$@"
       fi
       if [[ "$sub" == "plan" ]]; then
         [[ -f "$RUNNEROPS_SRC_ROOT/runnerops/autoscale/planner.py" ]] || die "módulo autoscale planner ausente em: $PLATFORM_HOME"

@@ -33,6 +33,7 @@ Use the public `runnerctl` boundary for runtime work.
 runnerctl overview .
 runnerctl capacity . --json
 runnerctl autoscale status . --json
+runnerctl autoscale policy show . --json
 runnerctl autoscale plan . --json
 runnerctl ci watch . --json
 ```
@@ -120,11 +121,11 @@ a separate workflow/YAML rewrite engine or capacity policy authority.
    Inconclusive discovery blocks adoption plans. `workflow adopt --apply` is suspended
    until repository identity, route authorization, safety and completeness are qualified.
 3. **Policy Reconciliation:** invoke runnerctl workflow reconcile . --json.
-   Without effective policy evidence, UNKNOWN is correct, not success. An operator may
-   obtain a read-only plan through runnerctl autoscale plan owner/repo --json,
-   supply that versioned evidence file; run reconcile again with --policy-evidence FILE
-   --repository owner/repo. Do not claim a policy snapshot belongs to another repository.
-   The policy management mutation boundary remains #144; do not edit systemd or env.
+   Inspect `runnerctl autoscale policy show owner/repo --json` for repository identity,
+   evidence gaps and drift. Keep the shell projection, persisted snapshot and observed
+   runtime fingerprint distinct. A planner result supplied through `--policy-evidence`
+   describes that plan's projection. Preserve UNKNOWN for effective policy when no
+   matching scheduler invocation was observed. Configuration mutation remains part of #144.
 4. **Intelligence:** invoke runnerctl workflow intelligence . --since 24h --json,
    or offline --evidence FILE. Preserve `workflow_structure.status` and discovery gaps.
    For model analysis, use explicit --provider and --model.

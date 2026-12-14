@@ -1176,35 +1176,45 @@ def render(result):
     )
 
 
+def _plan_error(code, as_json, exit_code):
+    if as_json:
+        print(json.dumps({
+            "schema_version": SCHEMA_VERSION,
+            "kind": "AutoscalePlanError",
+            "status": "error",
+            "error": code,
+        }, sort_keys=True))
+    else:
+        print(f"Autoscale plan: {code}", file=sys.stderr)
+    return exit_code
+
+
 def main():
     parser = argparse.ArgumentParser(prog="runnerctl autoscale plan", description=__doc__)
     parser.add_argument("repository", nargs="?", default=".")
+    parser.add_argument("--policy-source", choices=("shell", "managed"), default="shell")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     if args.repository != "." and not re.fullmatch(REPO_PATTERN, args.repository):
         parser.error("expected owner/repo or .")
 
-    try:
-        policy = load_policy()
-    except PolicyError as exc:
-        if args.json:
-            print(
-                json.dumps(
-                    {
-                        "schema_version": SCHEMA_VERSION,
-                        "kind": "AutoscalePlanError",
-                        "status": "error",
-                        "error": exc.code,
-                    },
-                    sort_keys=True,
-                )
-            )
-        else:
-            print(f"Autoscale plan: {exc.code}", file=sys.stderr)
-        return 2
+    if args.policy_source == "shell":
+        try:
+            policy = load_policy()
+        except PolicyError as exc:
+            return _plan_error(exc.code, args.json, 2)
 
     snapshot = capacity.snapshot(args.repository)
     repository = snapshot.get("repository", {}).get("nameWithOwner")
+    if args.policy_source == "managed":
+        from .policy import _read_snapshot
+
+        if not repository:
+            return _plan_error("REPOSITORY_UNRESOLVED", args.json, 3)
+        _, source = _read_snapshot(repository)
+        if source["status"] != "valid" or source.get("management") != "repository_policy":
+            return _plan_error(source["diagnostic"] or "MANAGED_POLICY_MISSING", args.json, 3)
+        policy = source["policy"]
     audit = (
         load_audit_evidence(repository)
         if repository

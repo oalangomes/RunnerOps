@@ -125,7 +125,10 @@ a separate workflow/YAML rewrite engine or capacity policy authority.
    evidence gaps and drift. Keep the shell projection, persisted snapshot and observed
    runtime fingerprint distinct. A planner result supplied through `--policy-evidence`
    describes that plan's projection. Preserve UNKNOWN for effective policy when no
-   matching scheduler invocation was observed. Configuration mutation remains part of #144.
+   matching scheduler invocation was observed. For authorized configuration changes,
+   use `runnerctl autoscale policy plan . --file policy.json --json` and apply with
+   the reviewed fingerprint through the runner-management skill. Recheck the
+   persistent policy, scheduler attestation and `autoscale plan --policy-source managed`.
 4. **Intelligence:** invoke runnerctl workflow intelligence . --since 24h --json,
    or offline --evidence FILE. Preserve `workflow_structure.status` and discovery gaps.
    For model analysis, use explicit --provider and --model.

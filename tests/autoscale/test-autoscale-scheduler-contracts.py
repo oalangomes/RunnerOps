@@ -17,7 +17,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-from runnerops.autoscale import planner  # noqa: E402
+from runnerops.autoscale import planner, policy_change  # noqa: E402
 from runnerops.autoscale import scheduler  # noqa: E402
 
 
@@ -104,6 +104,16 @@ printf '%s\\n' 'Example/Project'
             capture_output=True,
             check=False,
         )
+
+    def test_enable_under_policy_lock_returns_structured_busy(self):
+        with mock.patch.dict(os.environ, self.env):
+            path = scheduler.policy_path("Example/Project")
+            with policy_change.policy_lock(path):
+                result = self.run_cli("enable", "Example/Project", "--json")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["diagnostic"], "POLICY_BUSY")
+        self.assertFalse(path.exists())
+        self.assertFalse(self.log.exists())
 
     def test_enable_writes_deterministic_user_units_and_is_idempotent(self):
         result = self.run_cli("enable", "example/project", "--json")

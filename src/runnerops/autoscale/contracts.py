@@ -33,6 +33,13 @@ class AuditError(Exception):
         super().__init__(code)
 
 
+class SchedulerError(Exception):
+    def __init__(self, code, exit_code=2):
+        self.code = code
+        self.exit_code = exit_code
+        super().__init__(code)
+
+
 def utcnow():
     return datetime.now(timezone.utc)
 

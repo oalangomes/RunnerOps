@@ -1,4 +1,4 @@
-"""Read-only, repository-scoped autoscale policy evidence."""
+"""Public repository-scoped autoscale policy commands."""
 
 import argparse
 import json
@@ -113,6 +113,7 @@ def _read_snapshot(repository):
     # Reuse the writer's allowlist. Reject anything the writer could not emit,
     # including duplicate keys, extra commands and unquoted shell expansions.
     allowed = scheduler._policy_environment(repository, scheduler.DEFAULT_INTERVAL_SECONDS, {})
+    version_field = scheduler.POLICY_VERSION_FIELD
     env = {}
     try:
         for line in raw.decode("utf-8").splitlines():
@@ -120,9 +121,13 @@ def _read_snapshot(repository):
             if len(parts) != 2 or parts[0] != "export":
                 raise ValueError
             key, value = parts[1].split("=", 1)
-            if key not in allowed or key in env or line != f"export {key}={shlex.quote(value)}":
+            if (key not in allowed and key != version_field) or key in env:
+                raise ValueError
+            if line != f"export {key}={shlex.quote(value)}":
                 raise ValueError
             env[key] = value
+        if version_field in env and env[version_field] != str(SCHEMA_VERSION):
+            return {}, _source("invalid", SNAPSHOT_FORMAT, diagnostic="SNAPSHOT_VERSION_UNSUPPORTED")
         identity = env.get(REPOSITORY_FIELD)
         if identity is not None and canonical_repo(identity).casefold() != repository.casefold():
             return {}, _source("invalid", SNAPSHOT_FORMAT, diagnostic="SNAPSHOT_REPOSITORY_MISMATCH")
@@ -132,9 +137,12 @@ def _read_snapshot(repository):
         return {}, _source("invalid", SNAPSHOT_FORMAT, diagnostic="SNAPSHOT_INVALID_FORMAT")
     if not raw:
         return {}, _source("invalid", SNAPSHOT_FORMAT, diagnostic="SNAPSHOT_INVALID_FORMAT")
-    if env.keys() != allowed.keys():
+    if env.keys() - {version_field} != allowed.keys():
         return env, _source("legacy", SNAPSHOT_FORMAT, diagnostic="SNAPSHOT_FIELDS_MISSING")
-    return env, _project(env, SNAPSHOT_FORMAT, SCHEMA_VERSION)
+    projected = _project(env, SNAPSHOT_FORMAT, SCHEMA_VERSION)
+    if version_field in env:
+        projected["management"] = "repository_policy"
+    return env, projected
 
 
 def _repository(requested):
@@ -298,7 +306,11 @@ def show(requested):
         repository, identity_origin = None, None
         persisted = _source("unknown", SNAPSHOT_FORMAT, diagnostic="REPOSITORY_UNRESOLVED")
 
-    desired = _source("absent", diagnostic="NO_DESIRED_POLICY_SOURCE")
+    desired = (
+        {**persisted, "origin": "managed_scheduler_snapshot"}
+        if persisted.get("management") == "repository_policy"
+        else _source("absent", diagnostic="NO_DESIRED_POLICY_SOURCE")
+    )
     shell = _project(os.environ, "invocation_environment", SCHEMA_VERSION)
     if repository:
         scheduler_state, gaps = _scheduler(repository)
@@ -312,7 +324,7 @@ def show(requested):
     drift = {
         "snapshot_vs_shell": _drift(persisted, shell, ("fingerprint", "scheduler_settings")),
         "effective_vs_snapshot": _drift(effective, persisted, ("fingerprint",)),
-        "desired_vs_effective": "unknown",
+        "desired_vs_effective": _drift(desired, effective, ("fingerprint",)),
         "timer_interval_vs_snapshot": _drift(
             {"interval_seconds": timer_interval}, {"interval_seconds": snapshot_interval},
             ("interval_seconds",),
@@ -378,9 +390,20 @@ def main():
     show_parser = operators.add_parser("show", help="inspect repository policy evidence")
     show_parser.add_argument("repository", nargs="?", default=".")
     show_parser.add_argument("--json", action="store_true")
+    for operation in ("plan", "apply"):
+        change_parser = operators.add_parser(operation, help=f"{operation} a repository policy change")
+        change_parser.add_argument("repository", nargs="?", default=".")
+        change_parser.add_argument("--file", required=True)
+        change_parser.add_argument("--json", action="store_true")
+        if operation == "apply":
+            change_parser.add_argument("--expect", required=True)
     args = parser.parse_args()
     if args.repository != "." and not re.fullmatch(scheduler.REPO_PATTERN, args.repository):
-        show_parser.error("expected owner/repo or .")
+        parser.error("expected owner/repo or .")
+    if args.operation != "show":
+        from .policy_change import run
+
+        return run(args)
     result = show(args.repository)
     if args.json:
         print(json.dumps(result, sort_keys=True, separators=(",", ":")))

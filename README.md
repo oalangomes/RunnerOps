@@ -6,7 +6,7 @@
 
 **Website:** https://oalangomes.github.io/RunnerOps/
 
-**Release estável atual:** [v0.6.0](https://github.com/oalangomes/RunnerOps/releases/tag/v0.6.0)
+**Release estável atual:** [GitHub Releases](https://github.com/oalangomes/RunnerOps/releases/latest)
 
 **CLI pública:** `runnerctl`
 

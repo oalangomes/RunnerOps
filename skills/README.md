@@ -45,6 +45,12 @@ Após `start` ou `restart` explícito, a skill exige `status` + `health`. Após 
 
 Para inspecionar as fontes de policy, use `runnerctl autoscale policy show . --json`. Confira a evidência por repositório e os campos `effective`, `drift` e `evidence_gaps` antes de afirmar qual policy foi observada em execução. [Contrato de policy](../docs/autoscale-scheduler.md#inspeção-somente-leitura-de-policy).
 
+Planeje mudanças com `runnerctl autoscale policy plan . --file policy.json --json`.
+Depois da autorização, aplique o plano revisado com
+`runnerctl autoscale policy apply . --file policy.json --expect <plan-fingerprint> --json`.
+Confira a policy persistida e o fingerprint da próxima execução do scheduler
+quando ele estiver ativo. [Contrato](../docs/autoscale-scheduler.md#alteração-explícita-por-repositório).
+
 O autoscale contínuo continua sendo determinístico e governado por RunnerOps; a skill não substitui decisões do planner por “ligar tudo”. Com policy explícita e limites, o planner pode escolher `CREATE_EPHEMERAL` e o controller reconcilia a identidade exata pelo lifecycle one-job existente. `ephemeral create` continua disponível como primitive explícito, mas a skill não o escolhe por conta própria diante de fila.
 
 Para investigar uma decisão persistida, use `runnerctl autoscale explain --decision <decision-id> --json`. O comando recupera a evidência da decisão original enquanto ela estiver retida. Falha de integridade ou de persistência bloqueia ação. [Audit store](../docs/autoscale-audit-store.md)

@@ -242,6 +242,21 @@ runnerctl autoscale explain --decision <decision-id> --json
 
 Use recorded observation continuity to establish pressure. GitHub job age is context. Use `runnerctl autoscale policy show . --json` for policy provenance and drift. Treat the persisted snapshot and shell projection as separate evidence. An observed effective fingerprint is scoped to the reported systemd invocation. Preserve unknown runtime policy when that proof is unavailable. `WAIT` means keep observing. For `HOLD` or `BLOCKED`, report the reason and the evidence or policy condition. Treat `INCONCLUSIVE` as missing proof. Enable a scheduler only when the user explicitly asks for that change.
 
+For an authorized repository policy change, use a versioned JSON file with
+the exact repository and intended fields. Inspect the change before applying it.
+
+```bash
+runnerctl autoscale policy plan . --file policy.json --json
+runnerctl autoscale policy apply . --file policy.json --expect <plan-fingerprint> --json
+runnerctl autoscale policy show . --json
+runnerctl autoscale plan . --policy-source managed --json
+```
+
+Use the reviewed plan fingerprint. On stale or inconclusive results, inspect
+the snapshot and receipt before reapplying. For an active scheduler, verify
+the next invocation's evaluated fingerprint. Policy application preserves
+scheduler enablement and makes no capacity request.
+
 When the user explicitly asks for an immediate governed autoscale evaluation and the existing policy authorizes it, use:
 
 ```bash

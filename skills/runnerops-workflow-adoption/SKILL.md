@@ -36,11 +36,12 @@ route authorization, safety and completeness. Review the plan as a proposal.
     runnerctl workflow reconcile . --json
     runnerctl workflow reconcile . --policy-evidence policy.json --repository owner/repo --json
 
-The evidence file must be explicitly provided and versioned, and is not proof
-of live effective scheduler state. UNKNOWN is the correct response when public
-policy evidence is absent. Inspect `runnerctl autoscale policy show . --json` to verify policy origin, drift and the scheduler evidence for this repository. The inspection result has its own schema. Reconciliation consumes its documented policy-evidence formats. Do not edit env files, scheduler units or call
-autoscale run-once to solve a configuration mismatch. Canonical policy
-show/plan/apply is tracked separately in #144.
+The evidence file must be explicitly provided and versioned. Preserve UNKNOWN
+when effective policy is unobserved. Inspect `runnerctl autoscale policy show . --json`
+for repository provenance and scheduler evidence. Reconciliation consumes its
+documented policy-evidence formats. An authorized policy change uses the
+`runnerops-manage-runners` plan and apply flow with a reviewed fingerprint.
+Keep workflow reconciliation read-only.
 
 ## 4. Intelligence (read-only, AI opt-in)
 
@@ -58,7 +59,7 @@ explicit --allow-remote. Never turn a finding into a runner action.
 
 - Discovery does not run workflow contents.
 - Keep adoption previews read-only during the apply suspension.
-- Policy reconciler does not pretend #144 is already delivered.
+- Use public policy commands for approved configuration changes after reconciliation.
 - Never use start all, ensure . or direct ephemeral create to fix queue pressure.
 - Never alter autoscale policy or labels from LLM-generated guesses.
 - Preserve UNKNOWN/PARTIAL/INCONCLUSIVE honestly and verify postconditions.

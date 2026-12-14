@@ -18,20 +18,14 @@ from pathlib import Path
 
 from runnerops import capacity
 
-from .contracts import AuditError
+from .contracts import AuditError, SchedulerError
 from .planner import PolicyError, load_policy
 
 
 REPO_PATTERN = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
 DEFAULT_INTERVAL_SECONDS = 60
 MAX_INTERVAL_SECONDS = 86400
-
-
-class SchedulerError(Exception):
-    def __init__(self, code, exit_code=2):
-        self.code = code
-        self.exit_code = exit_code
-        super().__init__(code)
+POLICY_VERSION_FIELD = "RUNNEROPS_AUTOSCALE_POLICY_VERSION"
 
 
 def _integer_env(name, default, minimum, maximum, *, env):
@@ -124,6 +118,10 @@ def _policy_environment(repository, interval, env=None):
         settings = Settings.from_env(env)
     except (ImportError, PolicyError, AuditError):
         raise SchedulerError("INVALID_AUTOSCALE_POLICY") from None
+    return _policy_values(repository, interval, policy, settings)
+
+
+def _policy_values(repository, interval, policy, settings):
     provision = policy["local_provision"]
     ephemeral = policy["local_ephemeral"]
     template = provision["template"]
@@ -166,7 +164,10 @@ def _policy_environment(repository, interval, env=None):
 
 
 def _policy_contents(repository, interval):
-    values = _policy_environment(repository, interval)
+    return _render_policy(_policy_environment(repository, interval))
+
+
+def _render_policy(values):
     return "".join(
         f"export {key}={shlex.quote(value)}\n" for key, value in sorted(values.items())
     )
@@ -277,7 +278,7 @@ def _write_if_changed(path, content):
     return True
 
 
-def scheduler_state(repository, *, strict=False):
+def scheduler_state(repository, *, strict=False, interval=None):
     identity = unit_identity(repository)
     state = {
         "enabled": False,
@@ -288,7 +289,7 @@ def scheduler_state(repository, *, strict=False):
         "next_run": None,
     }
     try:
-        state["interval_seconds"] = interval_seconds()
+        state["interval_seconds"] = interval if interval is not None else interval_seconds()
     except SchedulerError as exc:
         state["error"] = exc.code
         if strict:
@@ -314,19 +315,32 @@ def enable(repository):
     if os.geteuid() == 0:
         raise SchedulerError("SCHEDULER_REQUIRES_NON_ROOT_USER", 3)
     repository = canonical_repository(repository)
-    interval = interval_seconds()
+    from .policy import _read_snapshot
+    from .policy_change import policy_lock, write_atomic
+
     runnerctl_path = _runnerctl_path()
     policy_file = policy_path(repository)
-    policy_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _write_if_changed(policy_file, _policy_contents(repository, interval))
-    units = unit_contents(repository, runnerctl_path, interval)
-    directory = unit_directory()
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for name, content in units.items():
-        _write_if_changed(directory / name, content)
-    _systemctl("daemon-reload")
-    _systemctl("enable", "--now", unit_identity(repository)["timer"])
-    return repository, scheduler_state(repository, strict=True)
+    with policy_lock(policy_file) as directory_fd:
+        env, captured = _read_snapshot(repository)
+        if captured["status"] in ("invalid", "unavailable"):
+            raise SchedulerError(captured["diagnostic"], 3)
+        if POLICY_VERSION_FIELD in env:
+            if captured["status"] != "valid":
+                raise SchedulerError("MANAGED_POLICY_INCONCLUSIVE", 3)
+            interval = interval_seconds(env)
+        else:
+            interval = interval_seconds()
+            values = _policy_environment(repository, interval)
+            if values != env:
+                write_atomic(directory_fd, policy_file.name, _render_policy(values))
+        units = unit_contents(repository, runnerctl_path, interval)
+        directory = unit_directory()
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for name, content in units.items():
+            _write_if_changed(directory / name, content)
+        _systemctl("daemon-reload")
+        _systemctl("enable", "--now", unit_identity(repository)["timer"])
+    return repository, scheduler_state(repository, strict=True, interval=interval)
 
 
 def disable(repository):

@@ -132,7 +132,7 @@ maturidade, versão, escopo, permissões e evidências de qualificação.
 
 ## Workflow Adoption & Intelligence
 
-A nova família `runnerctl workflow` integra o RunnerOps Operator a workflows GitHub Actions sem substituir o scheduler do GitHub nem o planner/autoscale do RunnerOps. A descoberta usa PyYAML quando disponível e preserva resultados inconclusivos. Use `adopt --plan` para revisão. `adopt --apply` está suspenso enquanto a segurança da rota e a completude são qualificadas. Configuração de policy é sempre explicitamente governada: o read-only reconciliation desta entrega não implementa o policy apply pendente em #144.
+A nova família `runnerctl workflow` integra o RunnerOps Operator a workflows GitHub Actions sem substituir o scheduler do GitHub nem o planner/autoscale do RunnerOps. A descoberta usa PyYAML quando disponível e preserva resultados inconclusivos. Use `adopt --plan` para revisão. `adopt --apply` está suspenso enquanto a segurança da rota e a completude são qualificadas. A reconciliação de workflows é somente leitura. Alterações autorizadas de policy passam por [policy plan e apply](docs/autoscale-scheduler.md#alteração-explícita-por-repositório).
 
 Contratos independentes: [Discovery & Audit](docs/workflow-discovery.md), [Adoption](docs/workflow-adoption.md), [Policy Reconciliation](docs/workflow-reconciliation.md) e [Intelligence](docs/workflow-intelligence.md).
 

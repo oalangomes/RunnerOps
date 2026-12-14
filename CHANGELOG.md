@@ -6,6 +6,20 @@ O projeto segue versionamento SemVer enquanto a API pública amadurece. Em vers�
 
 ## Unreleased
 
+## v0.7.0 — 2026-12-14
+
+### Added
+
+- Inspeção, planejamento e aplicação de policy por repositório com revisão por fingerprint e atestação do scheduler.
+- Recuperação explícita do lifecycle ephemeral por job oficial quando o BUSY ficou entre observações.
+
+### Changed
+
+- Publicação por PR protegida com tag anotada após a validação do SHA integrado.
+- Persistência da evidência completa da fila no AuditStore v3. A investigação #105 manteve o coletor atual.
+
+[Notas da release](docs/release-notes.md).
+
 ## v0.6.0 — 2026-10-15
 
 ### Changed

@@ -66,14 +66,14 @@ def current_version(root: Path) -> str:
 def changelog_entry(version: str, *, pr_number: Optional[str], pr_title: Optional[str], manual: bool, bump: str) -> str:
     date = dt.date.today().isoformat()
     if manual:
-        detail = f"Manual {bump} release requested through the release workflow."
+        detail = f"Manual {bump} release prepared for review."
     elif pr_number and pr_title:
         clean_title = " ".join(pr_title.split()).replace(chr(96), "'")
-        detail = f"Automated release after PR #{pr_number} — {clean_title}."
+        detail = f"Release after PR #{pr_number} — {clean_title}."
     elif pr_number:
-        detail = f"Automated release after PR #{pr_number}."
+        detail = f"Release after PR #{pr_number}."
     else:
-        detail = "Automated release after a merged pull request."
+        detail = "Release after a merged pull request."
     return (
         f"## v{version} — {date}\n\n"
         "### Changed\n\n"
@@ -112,46 +112,14 @@ def update_files(
     )
     write_text(version_test, content)
 
-    readme = root / "README.md"
-    content = read_text(readme)
-    old_release = (
-        f"**Release estável atual:** [v{old}]"
-        f"(https://github.com/oalangomes/RunnerOps/releases/tag/v{old})"
-    )
-    new_release = (
-        f"**Release estável atual:** [v{new}]"
-        f"(https://github.com/oalangomes/RunnerOps/releases/tag/v{new})"
-    )
-    content = replace_exact(content, old_release, new_release, path=readme)
-    write_text(readme, content)
-
     site = root / "site/index.html"
     content = read_text(site)
-    url_old = f"https://github.com/oalangomes/RunnerOps/releases/tag/v{old}"
-    url_new = f"https://github.com/oalangomes/RunnerOps/releases/tag/v{new}"
-    if content.count(url_old) < 1:
-        raise RuntimeError(f"{site}: release URL for v{old} not found")
-    content = content.replace(url_old, url_new)
     identity_old = f"RunnerOps v{old}"
     identity_new = f"RunnerOps v{new}"
     if content.count(identity_old) < 1:
         raise RuntimeError(f"{site}: release identity for v{old} not found")
     content = content.replace(identity_old, identity_new)
     write_text(site, content)
-
-    for relative in (
-        ".github/workflows/validate.yml",
-        ".github/workflows/pages.yml",
-    ):
-        path = root / relative
-        content = read_text(path)
-        content = replace_exact(
-            content,
-            f"RunnerOps v{old}",
-            f"RunnerOps v{new}",
-            path=path,
-        )
-        write_text(path, content)
 
     changelog = root / "CHANGELOG.md"
     content = read_text(changelog)

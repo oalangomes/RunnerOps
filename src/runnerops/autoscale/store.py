@@ -83,11 +83,12 @@ class Settings:
         self.busy_timeout_ms = busy_timeout_ms
 
     @classmethod
-    def from_env(cls):
+    def from_env(cls, env=None):
+        env = os.environ if env is None else env
         try:
             return cls(
                 **{
-                    name: int(os.environ.get("RUNNER_AUTOSCALE_" + name.upper(), default))
+                    name: int(env.get("RUNNER_AUTOSCALE_" + name.upper(), default))
                     for name, default in (
                         ("retention_days", 30),
                         ("max_records", 10000),

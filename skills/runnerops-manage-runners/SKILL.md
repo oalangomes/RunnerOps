@@ -240,7 +240,7 @@ runnerctl autoscale history --since 24h --json
 runnerctl autoscale explain --decision <decision-id> --json
 ```
 
-Use recorded observation continuity to establish pressure. GitHub job age is context. Distinguish the scheduler's effective state from a shell plan, which may use different policy input. `WAIT` means keep observing. For `HOLD` or `BLOCKED`, report the reason and the evidence or policy condition. Treat `INCONCLUSIVE` as missing proof. Enable a scheduler only when the user explicitly asks for that change.
+Use recorded observation continuity to establish pressure. GitHub job age is context. Use `runnerctl autoscale policy show . --json` for policy provenance and drift. Treat the persisted snapshot and shell projection as separate evidence. An observed effective fingerprint is scoped to the reported systemd invocation. Preserve unknown runtime policy when that proof is unavailable. `WAIT` means keep observing. For `HOLD` or `BLOCKED`, report the reason and the evidence or policy condition. Treat `INCONCLUSIVE` as missing proof. Enable a scheduler only when the user explicitly asks for that change.
 
 When the user explicitly asks for an immediate governed autoscale evaluation and the existing policy authorizes it, use:
 

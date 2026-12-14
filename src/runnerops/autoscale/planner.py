@@ -51,8 +51,8 @@ class PolicyError(Exception):
         super().__init__(code)
 
 
-def _integer_env(name, default, minimum=0, maximum=1000000):
-    raw = os.environ.get(name, str(default)).strip()
+def _integer_env(name, default, minimum=0, maximum=1000000, *, env):
+    raw = env.get(name, str(default)).strip()
     try:
         value = int(raw)
     except ValueError:
@@ -62,8 +62,8 @@ def _integer_env(name, default, minimum=0, maximum=1000000):
     return value
 
 
-def _optional_percent(name):
-    raw = os.environ.get(name, "").strip()
+def _optional_percent(name, *, env):
+    raw = env.get(name, "").strip()
     if not raw:
         return None
     try:
@@ -75,8 +75,8 @@ def _optional_percent(name):
     return value
 
 
-def _boolean_env(name, default=False):
-    raw = os.environ.get(name)
+def _boolean_env(name, default=False, *, env):
+    raw = env.get(name)
     if raw is None or not raw.strip():
         return default
     normalized = raw.strip().lower()
@@ -87,8 +87,8 @@ def _boolean_env(name, default=False):
     raise PolicyError()
 
 
-def _label_scope():
-    raw = os.environ.get("RUNNER_AUTOSCALE_LABEL_SCOPE", "").strip()
+def _label_scope(*, env):
+    raw = env.get("RUNNER_AUTOSCALE_LABEL_SCOPE", "").strip()
     if not raw:
         return []
     values = [value.strip() for value in raw.split(",")]
@@ -100,35 +100,36 @@ def _label_scope():
         raise PolicyError() from None
 
 
-def load_policy():
-    """Load and normalize the intentionally small policy surface."""
+def load_policy(env=None):
+    """Normalize planner inputs from the runtime or an isolated environment."""
+    env = os.environ if env is None else env
     try:
-        local_provision = load_provision_policy()
-        local_ephemeral = load_ephemeral_policy()
+        local_provision = load_provision_policy(env)
+        local_ephemeral = load_ephemeral_policy(env)
     except (ProvisionPolicyError, ValueError):
         raise PolicyError() from None
     return {
         "queue_threshold_seconds": _integer_env(
-            "RUNNER_AUTOSCALE_QUEUE_THRESHOLD_SECONDS", 300, 0, 86400 * 30
+            "RUNNER_AUTOSCALE_QUEUE_THRESHOLD_SECONDS", 300, 0, 86400 * 30, env=env
         ),
         "max_active_local_runners": _integer_env(
-            "RUNNER_AUTOSCALE_MAX_ACTIVE_LOCAL_RUNNERS", 1, 0, 10000
+            "RUNNER_AUTOSCALE_MAX_ACTIVE_LOCAL_RUNNERS", 1, 0, 10000, env=env
         ),
         "min_memory_available_mib": _integer_env(
-            "RUNNER_AUTOSCALE_MIN_MEMORY_AVAILABLE_MIB", 1024, 0, 1024 * 1024
+            "RUNNER_AUTOSCALE_MIN_MEMORY_AVAILABLE_MIB", 1024, 0, 1024 * 1024, env=env
         ),
-        "max_cpu_percent": _optional_percent("RUNNER_AUTOSCALE_MAX_CPU_PERCENT"),
+        "max_cpu_percent": _optional_percent("RUNNER_AUTOSCALE_MAX_CPU_PERCENT", env=env),
         "max_burst_runners": _integer_env(
-            "RUNNER_AUTOSCALE_MAX_BURST_RUNNERS", 0, 0, 10000
+            "RUNNER_AUTOSCALE_MAX_BURST_RUNNERS", 0, 0, 10000, env=env
         ),
         "cooldown_seconds": _integer_env(
-            "RUNNER_AUTOSCALE_COOLDOWN_SECONDS", 300, 0, 86400 * 30
+            "RUNNER_AUTOSCALE_COOLDOWN_SECONDS", 300, 0, 86400 * 30, env=env
         ),
         "local_scale_out_cooldown_seconds": _integer_env(
-            "RUNNER_AUTOSCALE_LOCAL_SCALE_OUT_COOLDOWN_SECONDS", 30, 0, 86400 * 30
+            "RUNNER_AUTOSCALE_LOCAL_SCALE_OUT_COOLDOWN_SECONDS", 30, 0, 86400 * 30, env=env
         ),
-        "burst_enabled": _boolean_env("RUNNER_AUTOSCALE_BURST_ENABLED", False),
-        "label_scope": _label_scope(),
+        "burst_enabled": _boolean_env("RUNNER_AUTOSCALE_BURST_ENABLED", False, env=env),
+        "label_scope": _label_scope(env=env),
         "local_provision": local_provision,
         "local_ephemeral": local_ephemeral,
     }

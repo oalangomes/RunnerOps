@@ -18,6 +18,7 @@ from runnerops.autoscale.controller import (  # noqa: E402
     start_exact_runner,
     verify_exact_runner,
 )
+from runnerops.autoscale.planner import policy_fingerprint
 from runnerops.autoscale.store import AuditStore, Settings  # noqa: E402
 
 
@@ -239,6 +240,13 @@ class ControllerContracts(unittest.TestCase):
         )
         self.assertEqual(action["target"], "runner-a")
         self.assertEqual(action["external_id"], str(self.registration_id("runner-a")))
+
+    def test_controller_result_reports_policy_evaluated_in_this_tick(self):
+        result, code = self.run_controller(snapshots=[self.snapshot(queued=False)])
+        self.assertEqual(code, 0)
+        self.assertEqual(result["evaluated_policy_fingerprint"], policy_fingerprint(self.policy()))
+        disabled, _ = run_once(".", enabled=False)
+        self.assertIsNone(disabled["evaluated_policy_fingerprint"])
 
     def test_decision_and_started_action_exist_before_lifecycle_call(self):
         self.seed_queue()

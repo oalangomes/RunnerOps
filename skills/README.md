@@ -43,6 +43,8 @@ Ela também distingue:
 
 Após `start` ou `restart` explícito, a skill exige `status` + `health`. Após `PARTIAL` / `INCONCLUSIVE` em cadastro, não repete `runnerctl add` automaticamente.
 
+Para inspecionar as fontes de policy, use `runnerctl autoscale policy show . --json`. Confira a evidência por repositório e os campos `effective`, `drift` e `evidence_gaps` antes de afirmar qual policy foi observada em execução. [Contrato de policy](../docs/autoscale-scheduler.md#inspeção-somente-leitura-de-policy).
+
 O autoscale contínuo continua sendo determinístico e governado por RunnerOps; a skill não substitui decisões do planner por “ligar tudo”. Com policy explícita e limites, o planner pode escolher `CREATE_EPHEMERAL` e o controller reconcilia a identidade exata pelo lifecycle one-job existente. `ephemeral create` continua disponível como primitive explícito, mas a skill não o escolhe por conta própria diante de fila.
 
 ## Workflow adoption

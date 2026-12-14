@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
 import shutil
 import subprocess
 import tempfile
+from contextlib import chdir
 from copy import deepcopy
-from unittest import mock
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github/scripts/release-version.py"
@@ -139,63 +142,94 @@ def must_block(module, fn, *args):
 
 
 def test_publish_and_recover_without_branch_writes():
-    import json
-
     module = load_module(SCRIPT.with_name("publish-release.py"))
-    repo, sha = "example/project", "d" * 40
+    repo = "example/project"
     version = load_module().current_version(ROOT)
     tag = f"v{version}"
-    run = {"head_sha": sha, "id": 12, "run_attempt": 2}
-    release = {"title": f"chore(release): {tag} [release-publish]", "merged_at": "present",
-               "merge_commit_sha": sha, "base": {"ref": "master", "repo": {"full_name": repo}}}
-    jobs = {"total_count": 2, "jobs": [
-        {"name": "Hosted validation", "conclusion": "success", "head_sha": sha},
-        {"name": "RunnerOps self-hosted dogfood", "conclusion": "success", "head_sha": sha},
-    ]}
+    ref = f"refs/tags/{tag}"
+    git_environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    git_environment.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    command = module.command
     writes = []
-    def command(*args):
-        if args == ("git", "rev-parse", "HEAD"):
-            return sha
-        if args[:3] == ("git", "fetch", "origin"):
-            return ""
-        if args[:2] == ("gh", "api"):
-            if f"commits/{sha}/pulls" in args[2]:
-                return json.dumps([release])
-            assert "runs/12/attempts/2/jobs" in args[2]
-            return json.dumps(jobs)
-        if args == ("./runnerctl", "--version"):
-            return f"runnerctl {version}"
-        if args[:3] == ("git", "tag", "--list"):
-            return ""
-        if args[:2] in (("git", "tag"), ("git", "push")) or args[:3] == ("gh", "release", "create"):
-            writes.append(args)
-            return ""
-        raise AssertionError(args)
 
-    with mock.patch.object(module, "verified_run", return_value=run), \
-         mock.patch.object(module, "command", side_effect=command), \
-         mock.patch.object(module.subprocess, "run", return_value=mock.Mock(returncode=0)), \
-         mock.patch.object(module, "existing_release", return_value=False):
-        with mock.patch.object(module, "tag_target", side_effect=(False, True)):
-            module.publish({}, repo)
-        assert writes[0][:5] == ("git", "tag", "-a", tag, sha)
-        assert writes[1] == ("git", "push", "origin", f"refs/tags/{tag}:refs/tags/{tag}")
-        assert writes[2][:4] == ("gh", "release", "create", tag)
-        assert "--verify-tag" in writes[2]
+    with tempfile.TemporaryDirectory(prefix="runnerops-release-git-") as temp, \
+         mock.patch.dict(os.environ, git_environment, clear=True):
+        root = Path(temp)
+        remote = root / "origin.git"
+        checkout = root / "validated"
+        command("git", "init", "--bare", "--initial-branch=master", str(remote))
+        command("git", "clone", str(remote), str(checkout))
+        with chdir(checkout):
+            command("git", "config", "--local", "user.useConfigOnly", "true")
+            for name in ("runnerctl", "CHANGELOG.md"):
+                shutil.copy2(ROOT / name, name)
+            command("git", "add", "runnerctl", "CHANGELOG.md")
+            command("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                    "commit", "-m", "Validated release")
+            command("git", "push", "origin", "master")
+            sha = command("git", "rev-parse", "HEAD")
+            command("git", "checkout", "--detach", sha)
 
-        writes.clear()
-        with mock.patch.object(module, "tag_target", return_value=True):
-            module.publish({}, repo)
-        assert len(writes) == 1 and writes[0][:4] == ("gh", "release", "create", tag)
+            event = {"action": "completed", "workflow_run": {
+                "status": "completed", "conclusion": "success", "event": "push",
+                "path": ".github/workflows/validate.yml", "head_branch": "master",
+                "head_repository": {"full_name": repo}, "repository": {"full_name": repo},
+                "head_sha": sha, "id": 12, "run_attempt": 2,
+            }}
+            release = {"title": f"chore(release): {tag} [release-publish]", "merged_at": "present",
+                       "merge_commit_sha": sha, "base": {"ref": "master", "repo": {"full_name": repo}}}
+            jobs = {"total_count": 2, "jobs": [
+                {"name": "Hosted validation", "conclusion": "success", "head_sha": sha},
+                {"name": "RunnerOps self-hosted dogfood", "conclusion": "success", "head_sha": sha},
+            ]}
 
-        writes.clear()
-        jobs["jobs"][1]["conclusion"] = "skipped"
-        must_block(module, module.publish, {}, repo)
-        assert writes == []
+            def publish_command(*args):
+                if args[:2] == ("gh", "api"):
+                    if args[2] == f"repos/{repo}/commits/{sha}/pulls?per_page=100":
+                        return json.dumps([release])
+                    assert args[2] == f"repos/{repo}/actions/runs/12/attempts/2/jobs?per_page=100"
+                    return json.dumps(jobs)
+                if args[:3] == ("gh", "release", "create"):
+                    writes.append(args)
+                    if len(writes) == 1:
+                        raise subprocess.CalledProcessError(1, args)
+                    return ""
+                return command(*args)
 
-        release["title"] = "Regular PR"
-        module.publish({}, repo)
-        assert writes == []
+            with mock.patch.object(module, "command", side_effect=publish_command), \
+                 mock.patch.object(module, "existing_release", return_value=False):
+                jobs["jobs"][1]["conclusion"] = "skipped"
+                must_block(module, module.publish, event, repo)
+                assert not module.tag_target(tag, sha)
+                jobs["jobs"][1]["conclusion"] = "success"
+
+                try:
+                    module.publish(event, repo)
+                except subprocess.CalledProcessError as error:
+                    assert error.cmd[:4] == ("gh", "release", "create", tag)
+                else:
+                    raise AssertionError("expected release creation to fail after the tag push")
+                tagged = command("git", "ls-remote", "--tags", "origin")
+                assert module.tag_target(tag, sha)
+                assert command("git", "cat-file", "-t", ref) == "tag"
+                assert command("git", "for-each-ref", "--format=%(taggername) %(taggeremail)", ref) == (
+                    "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
+                )
+
+                recovery = root / "recovery"
+                command("git", "clone", str(remote), str(recovery))
+                with chdir(recovery):
+                    command("git", "config", "--local", "user.useConfigOnly", "true")
+                    command("git", "checkout", "--detach", sha)
+                    module.publish(event, repo)
+                    assert command("git", "ls-remote", "--tags", "origin") == tagged
+
+                    release["title"] = "Regular PR"
+                    module.publish(event, repo)
+
+                assert len(writes) == 2 and writes[0] == writes[1]
+                assert "--verify-tag" in writes[1]
+                assert command("git", "ls-remote", "--heads", "origin") == f"{sha}\trefs/heads/master"
 
 
 def main():

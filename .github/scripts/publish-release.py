@@ -143,7 +143,11 @@ def publish(event, repository):
     if later_versions:
         raise ReleaseBlocked("a newer version is already tagged")
     if not present:
-        command("git", "tag", "-a", tag, sha, "-m", f"RunnerOps {tag}")
+        command(
+            "git", "-c", "user.name=github-actions[bot]",
+            "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+            "tag", "-a", tag, sha, "-m", f"RunnerOps {tag}",
+        )
         command("git", "push", "origin", f"refs/tags/{tag}:refs/tags/{tag}")
 
     # Re-read the remote tag even on recovery. Never create a release for a

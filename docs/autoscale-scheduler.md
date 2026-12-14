@@ -25,8 +25,10 @@ Depending on explicit policy and fresh evidence, one scheduled invocation may:
 The timer also reconciles existing governed ephemeral actions. A terminal
 lifecycle proceeds through the existing bounded cleanup to `CLEANED`; repeated
 ticks preserve the same action ID and never infer job completion solely from a
-process exit or remote disappearance. The scheduler policy file captures the
-ephemeral opt-in, limit, cooldown, profile and labels at enable time.
+process exit or remote disappearance. The scheduler policy file supplies the ephemeral opt-in, limit, cooldown,
+profile and labels. Enable captures settings from the shell for schedulers
+without a managed policy. A repository policy applied through the public
+command remains authoritative when enabling that scheduler later.
 
 ## Operator flow
 
@@ -136,8 +138,8 @@ O resultado `AutoscalePolicyInspection` usa `schema_version: 1`:
 
 | Campo | Evidência |
 |---|---|
-| `desired` | Reservado para uma fonte canônica de policy desejada por repo. Neste incremento, o RunnerOps ainda não possui essa fonte. |
-| `persisted_snapshot` | Última captura feita por `autoscale enable` no arquivo do scheduler. A leitura valida a identidade e os campos escritos pelo scheduler. Arquivos legados com campos ausentes são sinalizados sem presumir defaults. |
+| `desired` | Policy canônica publicada por `policy apply`, quando presente. O scheduler consome o mesmo arquivo. |
+| `persisted_snapshot` | Captura feita por `autoscale enable` ou policy publicada por `policy apply`. A leitura valida identidade, versão e campos do arquivo. Arquivos legados com campos ausentes são sinalizados sem presumir defaults. |
 | `shell_projection` | Policy normalizada do ambiente desta invocação, após a configuração geral e os overrides do chamador. As variáveis de um snapshot gerenciado são excluídas dessa projeção. |
 | `effective` | Fingerprint da policy de decisão avaliada na invocação identificada pelo systemd. Se o serviço já liberou o ID, o comando busca o último resultado da mesma unidade no journal do boot atual. Valores normalizados só são exibidos se uma fonte inspecionada tiver o mesmo fingerprint. O timestamp indica quando essa invocação reportou a avaliação. |
 | `scheduler` | Estado observado de habilitação e atividade do timer, atividade e identidade de execução do serviço e intervalo do timer quando o systemd o fornece em formato reconhecido. Estado indisponível usa `null`. |
@@ -161,5 +163,71 @@ cada fonte e as lacunas para interpretar o resultado.
 
 O comando lê o snapshot como dados, aceita somente os campos emitidos pelo
 scheduler e mostra apenas valores normalizados. A resposta omite arquivos
-brutos, mensagens de erro externas e dados de credencial identificados. Plan e
-apply da família `autoscale policy` serão entregues em incrementos próprios.
+brutos, mensagens de erro externas e dados de credencial identificados.
+
+## Alteração explícita por repositório
+
+`policy plan` recebe um arquivo JSON v1 com identidade explícita e um objeto
+`policy`. Informe apenas os campos cuja alteração foi autorizada. As chaves
+seguem a policy normalizada exibida por `policy show`, incluindo
+`local_provision.template` e `local_ephemeral`. Campos ausentes conservam os
+valores do snapshot existente. Sem scheduler e sem snapshot, o plano usa
+defaults determinísticos. Um snapshot inválido, ilegível ou com campos legados
+ausentes exige diagnóstico antes da aplicação. O arquivo aceita tipos JSON,
+listas de labels e `null` nos campos opcionais.
+
+```json
+{
+  "schema_version": 1,
+  "repository": "example/project",
+  "policy": {
+    "label_scope": ["self-hosted", "linux", "local-runner"],
+    "local_ephemeral": {"enabled": false}
+  }
+}
+```
+
+```bash
+runnerctl autoscale policy plan example/project --file policy.json --json
+runnerctl autoscale policy apply example/project --file policy.json --expect <plan-fingerprint> --json
+runnerctl autoscale policy show example/project --json
+runnerctl autoscale plan example/project --policy-source managed --json
+```
+
+O plano mostra as diferenças normalizadas, os fingerprints anterior e
+proposto, a identidade canônica, a vinculação observada do serviço e a
+reconciliação esperada. O fingerprint do plano inclui repositório, entrada
+normalizada, snapshot anterior e estado observado do scheduler. Use esse
+fingerprint em `--expect`. A compatibilidade real com filas e runners depende
+da coleta de capacidade. Templates de provisão e ephemeral passam pelas
+validações do planner. Cadência, retenção, intervalo de observação e
+enablement conservam a configuração anterior. Uma alteração via essa
+interface não pode ativar execução de burst.
+
+O apply revalida o plano sob a trava compartilhada com enable.
+Um receipt privado grava os estados anterior e desejado antes da
+substituição atômica do snapshot. O snapshot v1 é o arquivo que o serviço
+já lê. O apply apenas grava a configuração. O próximo tick carrega a nova
+policy, e um tick que já carregou o ambiente continua com a avaliação
+daquele invocation. Verifique o fingerprint atestado em `policy show`.
+O planner manual continua lendo o shell por padrão e pode consultar a
+policy gerenciada ao usar a opção `--policy-source managed`.
+
+Uma reaplicação validada retorna `keep` sem regravar o snapshot. Código 2
+indica entrada inválida. Código 3 indica plano obsoleto, concorrência,
+vinculação inconclusiva ou resultado de escrita sem confirmação. Em caso
+de aplicação inconclusiva, compare o fingerprint observado com o receipt
+reportado. Se corresponder ao anterior, replaneje. Se corresponder ao
+desejado, verifique a próxima invocação quando houver um timer ativo.
+Para reverter uma alteração, planeje os valores anteriores do receipt e
+aplique com um novo fingerprint. As operações de policy preservam o
+enablement e usam o agendamento existente.
+
+### Limites de policy e recursos do host
+
+`max_active_local_runners`, a quota de provisionamento e o limite ephemeral
+são guardrails do repositório. Vários repositórios compartilham CPU, memória
+e disco. A coleta de headroom e a trava existente do controller protegem
+cada decisão em execução. A soma das quotas não reserva recursos físicos e
+o apply não institui um orçamento global. Valide contenção com observações
+do host e dos repositórios antes de definir qualquer admission global.

@@ -90,6 +90,8 @@ require_text "$MANAGE" "observed effective fingerprint" "skill deve associar pol
 require_text "$ROOT/skills/README.md" "runnerctl autoscale policy show . --json" "catálogo deve conhecer a inspeção de policy"
 require_text "$MANAGE" 'not the default' "skill de gestão deve tratar ensure como override e não padrão"
 require_text "$MANAGE" "runnerctl ephemeral create ." "skill de gestão deve conhecer lifecycle ephemeral explícito"
+require_text "$MANAGE" 'runnerctl ephemeral reconcile <action-id> --job-id ID' "skill deve documentar a recuperação explícita"
+require_text "$MANAGE" 'job actually' "skill deve orientar a prova pelo job atribuído"
 require_text "$MANAGE" 'Only the planner selects `CREATE_EPHEMERAL`' "skill de gestão deve preservar autoridade do planner"
 require_text "$MANAGE" 'RUNNER_AUTOSCALE_LOCAL_EPHEMERAL_ENABLED=true' "skill de gestão deve documentar opt-in ephemeral"
 require_text "$MANAGE" 'immutable queue evidence from its own observation' "skill deve preservar evidência original da decisão"

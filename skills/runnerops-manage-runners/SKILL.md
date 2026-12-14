@@ -264,9 +264,15 @@ RunnerOps also exposes an explicit one-job ephemeral lifecycle:
 ```bash
 runnerctl ephemeral create .
 runnerctl ephemeral status <action-id>
-runnerctl ephemeral reconcile <action-id>
+runnerctl ephemeral reconcile <action-id> [--job-id ID]
 runnerctl ephemeral cleanup <action-id>
 ```
+
+Use `runnerctl ephemeral reconcile <action-id> --job-id ID` only for an
+`INCONCLUSIVE_TERMINAL` action that missed BUSY. Use the completed job actually
+assigned by GitHub to the exact runner. The planner candidate is queue
+evidence. A missing durable runner ID or contradictory GitHub or systemd
+evidence keeps the action pending. Cleanup revalidates identity and ownership.
 
 `ephemeral create` remains an explicit primitive for a direct user request or controlled qualification. Automatic ephemeral capacity requires `RUNNER_AUTOSCALE_LOCAL_EPHEMERAL_ENABLED=true`, a positive active limit, an explicit profile and compatible labels. Only the planner selects `CREATE_EPHEMERAL`; use `autoscale run-once` under explicit intent or the enabled scheduler to invoke that governed boundary. Never call `ephemeral create` merely because queue pressure exists.
 

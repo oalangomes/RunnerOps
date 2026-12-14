@@ -60,7 +60,7 @@ Ephemeral one-job lifecycle:
                              [--action-id ID] [--runner-version VERSION|latest]
                              [--runner-arch auto|x64|arm64] [--online-timeout SECONDS] [--json]
   runnerctl ephemeral status <action-id> [--json]
-  runnerctl ephemeral reconcile <action-id> [--json]
+  runnerctl ephemeral reconcile <action-id> [--job-id ID] [--json]
   runnerctl ephemeral cleanup <action-id> [--json]
 
 Capacity and autoscale:
@@ -200,7 +200,7 @@ Uso:
                              [--action-id ID] [--runner-version VERSION|latest]
                              [--runner-arch auto|x64|arm64] [--online-timeout SECONDS] [--json]
   runnerctl ephemeral status <action-id> [--json]
-  runnerctl ephemeral reconcile <action-id> [--json]
+  runnerctl ephemeral reconcile <action-id> [--job-id ID] [--json]
   runnerctl ephemeral cleanup <action-id> [--json]
 
 Cria e controla uma identidade ephemeral exata, one-job e descartável. A action

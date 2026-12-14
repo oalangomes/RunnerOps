@@ -42,6 +42,7 @@ class EphemeralAction:
         "attempts": 0,
         "last_attempt_at": None,
         "configured": False,
+        "runner_id": None,
         "uncertainty": False,
         "reconcile_required": False,
         "safe_retry_authorized": False,
@@ -77,6 +78,7 @@ class EphemeralAction:
         "observed": False,
         "first_busy_at": None,
         "last_busy_at": None,
+        "completed_job": None,
         "job_conclusion": "unknown",
     })
     terminal_evidence: Dict[str, Any] = field(default_factory=lambda: {

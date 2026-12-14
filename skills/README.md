@@ -19,7 +19,7 @@ ls ~/.agents/skills | grep '^runnerops-'
 | Skill | Finalidade |
 |---|---|
 | `runnerops-pr-validation` | Validar PRs sem acordar capacidade repository-wide preventivamente; inspecionar capacity/autoscale e consumir `runnerctl ci watch` após a publicação. |
-| `runnerops-manage-runners` | Operar capacidade com escopo seguro: inventário, lifecycle exato, autoscale governado, cadastro/recovery, ephemeral one-job explícito, remoção e feedback de CI. |
+| `runnerops-manage-runners` | Operar capacidade com escopo seguro: inventário, lifecycle exato, autoscale governado, cadastro/recovery, ephemeral one-job e recuperação por job oficial, remoção e feedback de CI. |
 | `runnerops-ci-performance` | Analisar DAG, critical path, repetição, cache, artifacts, triggers, fila e capacidade/autoscale usando evidência STATIC / OBSERVED / ESTIMATED; read-only por padrão. |
 | `runnerops-workflow-adoption` | Descobrir workflows, simular adoção e analisar evidências de rota e execução com `runnerctl workflow`. |
 

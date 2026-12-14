@@ -19,6 +19,21 @@ IDENTITY = "runnerops-ephemeral-0123456789abcdef"
 
 class GitHubRuntimeContracts(unittest.TestCase):
     @patch("runnerops.ephemeral.runtime.subprocess.run")
+    def test_partial_inventory_does_not_prove_absence(self):
+        result = subprocess.CompletedProcess(
+            [], 0, stdout=json.dumps({"total_count": 1, "runners": []}), stderr=""
+        )
+        with mock.patch("runnerops.ephemeral.runtime.subprocess.run", return_value=result):
+            with self.assertRaisesRegex(RuntimeFailure, "incomplete"):
+                GitHubRuntime().observe_runner("Example/Repo", IDENTITY)
+
+    def test_reads_only_exact_official_job(self):
+        result = subprocess.CompletedProcess([], 0, stdout='{"id": 99}', stderr="")
+        with mock.patch("runnerops.ephemeral.runtime.subprocess.run", return_value=result) as run:
+            self.assertEqual(GitHubRuntime().workflow_job("Example/Repo", 99), {"id": 99})
+        self.assertEqual(run.call_args.args[0],
+                         ["gh", "api", "--method", "GET", "repos/Example/Repo/actions/jobs/99"])
+
     def test_observation_uses_bounded_explicit_get_pages_without_gh_slurp(self, run):
         first_page = {
             "total_count": 101,

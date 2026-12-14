@@ -68,7 +68,7 @@ class GitHubRuntime:
                 total = page["total_count"]
             except (json.JSONDecodeError, KeyError, TypeError) as error:
                 raise RuntimeFailure("GitHub runner observation was not valid JSON") from error
-            if (not isinstance(page, dict) or not isinstance(runners, list)
+            if (not isinstance(page, dict) or not isinstance(runners, list) or len(runners) > 100
                     or type(total) is not int or total < 0
                     or any(not isinstance(runner, dict) for runner in runners)):
                 raise RuntimeFailure("GitHub runner observation had an invalid schema")
@@ -80,6 +80,8 @@ class GitHubRuntime:
                 break
         else:
             raise RuntimeFailure("GitHub runner observation exceeded bounded pagination")
+        if observed != total:
+            raise RuntimeFailure("GitHub runner observation was incomplete")
         if not matches:
             return {"status": "ABSENT", "runner_id": None, "remote_status": None,
                     "ephemeral": None, "busy": False, "reason": "exact_identity_absent"}
@@ -121,6 +123,19 @@ class GitHubRuntime:
             "busy": busy,
             "reason": "exact_identity_observed",
         }
+
+    def workflow_job(self, repository: str, job_id: int) -> Dict[str, Any]:
+        try:
+            output = self._run(
+                ["api", "--method", "GET", f"repos/{repository}/actions/jobs/{job_id}"],
+                "observe_exact_workflow_job",
+            )
+            job = json.loads(output)
+        except ValueError as error:
+            raise RuntimeFailure("GitHub job observation was not valid JSON") from error
+        if not isinstance(job, dict):
+            raise RuntimeFailure("GitHub job observation had an invalid schema")
+        return job
 
     def delete_runner(self, repository: str, runner_id: int) -> None:
         if type(runner_id) is not int or runner_id <= 0:
@@ -230,7 +245,7 @@ class LocalRuntime:
             "prepare_ephemeral",
         )
 
-    def configure(self, action: EphemeralAction, registration_material: str) -> None:
+    def configure(self, action: EphemeralAction, registration_material: str) -> int:
         self.validate_owned_root(action, allow_missing=False)
         self._run(
             [
@@ -249,6 +264,7 @@ class LocalRuntime:
             raise RuntimeFailure("local runner configuration does not prove the exact identity")
         if type(registration["runner_id"]) is not int or registration["runner_id"] <= 0:
             raise RuntimeFailure("local runner configuration does not contain a valid runner id")
+        return registration["runner_id"]
 
     def start(self, action: EphemeralAction) -> Dict[str, Any]:
         self.validate_owned_root(action, allow_missing=False)
